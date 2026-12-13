@@ -1,0 +1,262 @@
+# 场景：制造业产线 / 空压站 / 设备监控
+# 运行：cargo run -p scada-server -- --demo --config configs/factory.toml
+
+[site]
+name = "制造产线监控"
+code = "FACTORY-01"
+location = "园区厂房"
+scenario = "factory"
+
+[server]
+bind = "0.0.0.0"
+port = 8080
+
+[collector]
+modbus_host = "127.0.0.1"
+modbus_port = 5020
+poll_interval_ms = 1000
+reconnect_delay_ms = 2000
+
+[historian]
+backend = "sqlite"
+path = "data/factory.db"
+sample_interval_ms = 1000
+retention_days = 30
+
+[[devices]]
+id = "factory_gateway"
+name = "产线能源网关"
+protocol = "modbus_tcp"
+host = "127.0.0.1"
+port = 5020
+unit_id = 1
+
+[[tags]]
+id = "main_power"
+name = "总进线功率"
+unit = "kW"
+register = 0
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "能源"
+[tags.sim]
+base = 450.0
+amplitude = 120.0
+period_s = 300.0
+
+[[tags]]
+id = "main_current"
+name = "总进线电流"
+unit = "A"
+register = 1
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "能源"
+[tags.sim]
+base = 680.0
+amplitude = 100.0
+period_s = 300.0
+
+[[tags]]
+id = "voltage"
+name = "母线电压"
+unit = "V"
+register = 2
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "能源"
+[tags.sim]
+base = 400.0
+amplitude = 8.0
+period_s = 600.0
+
+[[tags]]
+id = "air_pressure"
+name = "空压机压力"
+unit = "MPa"
+register = 3
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "空压站"
+[tags.sim]
+base = 0.75
+amplitude = 0.08
+period_s = 120.0
+
+[[tags]]
+id = "air_temp"
+name = "空压机排气温度"
+unit = "°C"
+register = 4
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "空压站"
+[tags.sim]
+base = 65.0
+amplitude = 12.0
+period_s = 300.0
+
+[[tags]]
+id = "air_flow"
+name = "压缩空气流量"
+unit = "m³/min"
+register = 5
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "空压站"
+[tags.sim]
+base = 12.0
+amplitude = 3.0
+period_s = 240.0
+
+[[tags]]
+id = "conveyor_speed"
+name = "产线速度"
+unit = "m/min"
+register = 6
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "产线"
+[tags.sim]
+base = 22.0
+amplitude = 4.0
+period_s = 180.0
+
+[[tags]]
+id = "vibration"
+name = "主轴振动"
+unit = "mm/s"
+register = 7
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "设备"
+[tags.sim]
+base = 2.2
+amplitude = 1.4
+period_s = 240.0
+
+[[tags]]
+id = "motor_temp"
+name = "电机温度"
+unit = "°C"
+register = 8
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "设备"
+[tags.sim]
+base = 70.0
+amplitude = 15.0
+period_s = 360.0
+
+[[tags]]
+id = "oee"
+name = "OEE"
+unit = "%"
+register = 9
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "生产"
+[tags.sim]
+base = 82.0
+amplitude = 8.0
+period_s = 900.0
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "scrap_rate"
+name = "不良率"
+unit = "%"
+register = 10
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "生产"
+[tags.sim]
+base = 1.5
+amplitude = 1.0
+period_s = 600.0
+min = 0.0
+
+[[tags]]
+id = "run_status"
+name = "产线运行状态"
+unit = ""
+register = 11
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "产线"
+[tags.sim]
+base = 1.0
+amplitude = 0.0
+
+[[alarms]]
+id = "air_pressure_low"
+tag_id = "air_pressure"
+name = "空压机压力低"
+level = "warning"
+condition = "low"
+threshold = 0.6
+delay_ms = 3000
+deadband = 0.02
+
+[[alarms]]
+id = "air_temp_high"
+tag_id = "air_temp"
+name = "空压机排气温度高"
+level = "critical"
+condition = "high"
+threshold = 80.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "vibration_high"
+tag_id = "vibration"
+name = "主轴振动高"
+level = "critical"
+condition = "high"
+threshold = 4.5
+delay_ms = 3000
+deadband = 0.3
+
+[[alarms]]
+id = "motor_temp_high"
+tag_id = "motor_temp"
+name = "电机温度高"
+level = "critical"
+condition = "high"
+threshold = 85.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "oee_low"
+tag_id = "oee"
+name = "OEE 偏低"
+level = "warning"
+condition = "low"
+threshold = 65.0
+delay_ms = 10000
+deadband = 2.0
+
+[[alarms]]
+id = "scrap_rate_high"
+tag_id = "scrap_rate"
+name = "不良率偏高"
+level = "warning"
+condition = "high"
+threshold = 4.0
+delay_ms = 5000
+deadband = 0.3

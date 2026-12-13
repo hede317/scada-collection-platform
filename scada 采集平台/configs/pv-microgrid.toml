@@ -1,0 +1,309 @@
+# 场景：光伏储能 + 柴发微电网（海外园区/工厂）
+# 运行：cargo run -p scada-server -- --demo --config configs/pv-microgrid.toml
+
+[site]
+name = "光储柴微电网"
+code = "PV-ESS-01"
+location = "海外园区"
+scenario = "pv_microgrid"
+
+[server]
+bind = "0.0.0.0"
+port = 8080
+
+[collector]
+modbus_host = "127.0.0.1"
+modbus_port = 5020
+poll_interval_ms = 1000
+reconnect_delay_ms = 2000
+
+[historian]
+backend = "sqlite"
+path = "data/pv.db"
+sample_interval_ms = 1000
+retention_days = 30
+
+# 接入真实设备时把 host 改成现场网关 IP；protocol 可选 modbus_tcp / opcua / s7
+[[devices]]
+id = "pv_site"
+name = "光储柴微网网关"
+protocol = "modbus_tcp"
+host = "127.0.0.1"
+port = 5020
+unit_id = 1
+
+[[tags]]
+id = "pv_power"
+name = "光伏发电功率"
+unit = "kW"
+register = 0
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "光伏"
+[tags.sim]
+base = 320.0
+amplitude = 260.0
+period_s = 180.0
+noise = 4.0
+min = 0.0
+
+[[tags]]
+id = "pv_voltage"
+name = "直流母线电压"
+unit = "V"
+register = 1
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "光伏"
+[tags.sim]
+base = 750.0
+amplitude = 40.0
+period_s = 220.0
+
+[[tags]]
+id = "pv_current"
+name = "光伏电流"
+unit = "A"
+register = 2
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "光伏"
+[tags.sim]
+base = 420.0
+amplitude = 300.0
+period_s = 180.0
+min = 0.0
+
+[[tags]]
+id = "battery_soc"
+name = "电池 SOC"
+unit = "%"
+register = 3
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "储能"
+[tags.sim]
+base = 62.0
+amplitude = 18.0
+period_s = 600.0
+min = 10.0
+max = 100.0
+
+[[tags]]
+id = "battery_voltage"
+name = "电池电压"
+unit = "V"
+register = 4
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "储能"
+[tags.sim]
+base = 720.0
+amplitude = 15.0
+period_s = 300.0
+
+[[tags]]
+id = "battery_current"
+name = "电池电流"
+unit = "A"
+register = 5
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "储能"
+[tags.sim]
+base = -40.0
+amplitude = 60.0
+period_s = 240.0
+
+[[tags]]
+id = "battery_temp"
+name = "电池温度"
+unit = "°C"
+register = 6
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "储能"
+[tags.sim]
+base = 32.0
+amplitude = 10.0
+period_s = 300.0
+
+[[tags]]
+id = "pcs_power"
+name = "PCS 功率"
+unit = "kW"
+register = 7
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "储能"
+[tags.sim]
+base = 50.0
+amplitude = 180.0
+period_s = 200.0
+
+[[tags]]
+id = "grid_power"
+name = "并网功率"
+unit = "kW"
+register = 8
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "并网"
+[tags.sim]
+base = -80.0
+amplitude = 150.0
+period_s = 200.0
+
+[[tags]]
+id = "load_power"
+name = "负载功率"
+unit = "kW"
+register = 9
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "负荷"
+[tags.sim]
+base = 280.0
+amplitude = 80.0
+period_s = 160.0
+
+[[tags]]
+id = "diesel_power"
+name = "柴发功率"
+unit = "kW"
+register = 10
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "柴发"
+[tags.sim]
+base = 0.0
+amplitude = 120.0
+period_s = 400.0
+min = 0.0
+
+[[tags]]
+id = "diesel_fuel"
+name = "柴发油位"
+unit = "%"
+register = 11
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "柴发"
+[tags.sim]
+base = 20.0
+amplitude = 5.0
+period_s = 3600.0
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "frequency"
+name = "电网频率"
+unit = "Hz"
+register = 12
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "并网"
+[tags.sim]
+base = 50.0
+amplitude = 0.4
+period_s = 120.0
+
+[[tags]]
+id = "power_factor"
+name = "功率因数"
+unit = ""
+register = 13
+data_type = "u16"
+scale = 0.001
+decimals = 3
+group = "并网"
+[tags.sim]
+base = 0.95
+amplitude = 0.05
+period_s = 90.0
+min = 0.0
+max = 1.0
+
+[[alarms]]
+id = "battery_soc_low"
+tag_id = "battery_soc"
+name = "电池 SOC 低"
+level = "warning"
+condition = "low"
+threshold = 45.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "battery_temp_high"
+tag_id = "battery_temp"
+name = "电池温度高"
+level = "critical"
+condition = "high"
+threshold = 40.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "frequency_high"
+tag_id = "frequency"
+name = "电网频率高"
+level = "warning"
+condition = "high"
+threshold = 50.3
+delay_ms = 3000
+deadband = 0.05
+
+[[alarms]]
+id = "frequency_low"
+tag_id = "frequency"
+name = "电网频率低"
+level = "warning"
+condition = "low"
+threshold = 49.7
+delay_ms = 3000
+deadband = 0.05
+
+[[alarms]]
+id = "diesel_fuel_low"
+tag_id = "diesel_fuel"
+name = "柴发油位低"
+level = "warning"
+condition = "low"
+threshold = 15.0
+delay_ms = 5000
+deadband = 1.0
+
+[[alarms]]
+id = "pv_overvoltage"
+tag_id = "pv_voltage"
+name = "光伏直流母线过压"
+level = "warning"
+condition = "high"
+threshold = 780.0
+delay_ms = 3000
+deadband = 5.0
+
+[[alarms]]
+id = "load_high"
+tag_id = "load_power"
+name = "负载功率高"
+level = "info"
+condition = "high"
+threshold = 340.0
+delay_ms = 5000
+deadband = 10.0

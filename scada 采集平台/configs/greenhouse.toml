@@ -1,0 +1,267 @@
+# 场景：智慧大棚 / 农业物联网
+# 运行：cargo run -p scada-server -- --demo --config configs/greenhouse.toml
+
+[site]
+name = "智慧大棚"
+code = "GREENHOUSE-01"
+location = "园区农业"
+scenario = "greenhouse"
+
+[server]
+bind = "0.0.0.0"
+port = 8080
+
+[collector]
+modbus_host = "127.0.0.1"
+modbus_port = 5020
+poll_interval_ms = 2000
+reconnect_delay_ms = 2000
+
+[historian]
+backend = "sqlite"
+path = "data/greenhouse.db"
+sample_interval_ms = 2000
+retention_days = 30
+
+[[devices]]
+id = "greenhouse_gateway"
+name = "大棚环境网关"
+protocol = "modbus_tcp"
+host = "127.0.0.1"
+port = 5020
+unit_id = 1
+
+[[tags]]
+id = "air_temp"
+name = "空气温度"
+unit = "°C"
+register = 0
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "环境"
+[tags.sim]
+base = 24.0
+amplitude = 6.0
+period_s = 600.0
+
+[[tags]]
+id = "air_humidity"
+name = "空气湿度"
+unit = "%"
+register = 1
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "环境"
+[tags.sim]
+base = 65.0
+amplitude = 15.0
+period_s = 600.0
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "co2"
+name = "CO2 浓度"
+unit = "ppm"
+register = 2
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "环境"
+[tags.sim]
+base = 800.0
+amplitude = 300.0
+period_s = 900.0
+min = 300.0
+
+[[tags]]
+id = "light_lux"
+name = "光照强度"
+unit = "lux"
+register = 3
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "环境"
+[tags.sim]
+base = 20000.0
+amplitude = 15000.0
+period_s = 600.0
+min = 0.0
+
+[[tags]]
+id = "soil_moisture"
+name = "土壤湿度"
+unit = "%"
+register = 4
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "土壤"
+[tags.sim]
+base = 45.0
+amplitude = 12.0
+period_s = 900.0
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "soil_temp"
+name = "土壤温度"
+unit = "°C"
+register = 5
+data_type = "i16"
+scale = 0.1
+decimals = 1
+group = "土壤"
+[tags.sim]
+base = 20.0
+amplitude = 3.0
+period_s = 1200.0
+
+[[tags]]
+id = "water_ph"
+name = "灌溉水 pH"
+unit = "pH"
+register = 6
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "水肥"
+[tags.sim]
+base = 6.5
+amplitude = 0.4
+period_s = 600.0
+
+[[tags]]
+id = "water_ec"
+name = "水肥 EC"
+unit = "mS/cm"
+register = 7
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "水肥"
+[tags.sim]
+base = 1.8
+amplitude = 0.4
+period_s = 900.0
+
+[[tags]]
+id = "fan_speed"
+name = "风机转速"
+unit = "rpm"
+register = 8
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "执行器"
+[tags.sim]
+base = 1200.0
+amplitude = 400.0
+period_s = 300.0
+
+[[tags]]
+id = "pump_status"
+name = "水肥泵状态"
+unit = ""
+register = 9
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "执行器"
+[tags.sim]
+base = 1.0
+amplitude = 0.0
+
+[[tags]]
+id = "valve_open"
+name = "阀门开度"
+unit = "%"
+register = 10
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "执行器"
+[tags.sim]
+base = 60.0
+amplitude = 20.0
+period_s = 400.0
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "water_flow"
+name = "灌溉流量"
+unit = "L/h"
+register = 11
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "水肥"
+[tags.sim]
+base = 1500.0
+amplitude = 400.0
+period_s = 300.0
+
+[[alarms]]
+id = "air_temp_high"
+tag_id = "air_temp"
+name = "棚内温度高"
+level = "critical"
+condition = "high"
+threshold = 32.0
+delay_ms = 5000
+deadband = 1.0
+
+[[alarms]]
+id = "air_temp_low"
+tag_id = "air_temp"
+name = "棚内温度低"
+level = "warning"
+condition = "low"
+threshold = 12.0
+delay_ms = 5000
+deadband = 1.0
+
+[[alarms]]
+id = "humidity_high"
+tag_id = "air_humidity"
+name = "空气湿度高"
+level = "warning"
+condition = "high"
+threshold = 90.0
+delay_ms = 5000
+deadband = 3.0
+
+[[alarms]]
+id = "soil_moisture_low"
+tag_id = "soil_moisture"
+name = "土壤湿度低"
+level = "warning"
+condition = "low"
+threshold = 25.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "water_ph_high"
+tag_id = "water_ph"
+name = "灌溉水 pH 偏高"
+level = "warning"
+condition = "high"
+threshold = 7.5
+delay_ms = 5000
+deadband = 0.1
+
+[[alarms]]
+id = "water_ec_high"
+tag_id = "water_ec"
+name = "水肥 EC 偏高"
+level = "info"
+condition = "high"
+threshold = 3.0
+delay_ms = 5000
+deadband = 0.2

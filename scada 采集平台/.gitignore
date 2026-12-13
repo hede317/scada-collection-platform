@@ -1,0 +1,14 @@
+# Rust build artifacts
+/target
+target/
+
+# Runtime data / SQLite
+/data
+*.db
+*.db-shm
+*.db-wal
+
+# Logs / local environment
+*.log
+.DS_Store
+.env

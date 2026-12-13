@@ -1,0 +1,269 @@
+# 场景：水处理站（默认演示场景）
+# 运行：cargo run -p scada-server -- --demo --config configs/water.toml
+
+[site]
+name = "水处理站演示"
+code = "WATER-01"
+location = "本地模拟"
+scenario = "water"
+
+[server]
+bind = "0.0.0.0"
+port = 8080
+
+[collector]
+modbus_host = "127.0.0.1"
+modbus_port = 5020
+poll_interval_ms = 1000
+reconnect_delay_ms = 2000
+
+[historian]
+backend = "sqlite"
+path = "data/water.db"
+sample_interval_ms = 1000
+retention_days = 7
+
+[[devices]]
+id = "water_plc"
+name = "水处理 PLC"
+protocol = "modbus_tcp"
+host = "127.0.0.1"
+port = 5020
+unit_id = 1
+
+[[tags]]
+id = "tank_level"
+name = "原水池液位"
+unit = "%"
+register = 0
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "原水池"
+[tags.sim]
+base = 65.0
+amplitude = 14.0
+period_s = 60.0
+noise = 0.5
+min = 0.0
+max = 100.0
+
+[[tags]]
+id = "inflow"
+name = "进水流量"
+unit = "m³/h"
+register = 1
+data_type = "u32"
+scale = 0.1
+decimals = 1
+group = "进水"
+[tags.sim]
+base = 120.0
+amplitude = 18.0
+period_s = 90.0
+noise = 1.0
+
+[[tags]]
+id = "outflow"
+name = "出水流量"
+unit = "m³/h"
+register = 3
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "出水"
+[tags.sim]
+base = 112.0
+amplitude = 14.0
+period_s = 120.0
+noise = 1.0
+
+[[tags]]
+id = "pressure"
+name = "出水压力"
+unit = "MPa"
+register = 4
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "出水"
+[tags.sim]
+base = 0.46
+amplitude = 0.04
+period_s = 60.0
+
+[[tags]]
+id = "pump1_current"
+name = "1#泵电流"
+unit = "A"
+register = 5
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "泵组"
+[tags.sim]
+base = 14.5
+amplitude = 1.8
+period_s = 48.0
+
+[[tags]]
+id = "pump1_speed"
+name = "1#泵转速"
+unit = "rpm"
+register = 6
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "泵组"
+[tags.sim]
+base = 1470.0
+amplitude = 12.0
+period_s = 30.0
+
+[[tags]]
+id = "motor_temp"
+name = "1#泵电机温度"
+unit = "°C"
+register = 7
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "泵组"
+[tags.sim]
+base = 71.0
+amplitude = 6.0
+period_s = 240.0
+phase = 1.2
+noise = 1.5
+
+[[tags]]
+id = "ph"
+name = "出水 pH"
+unit = "pH"
+register = 8
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "水质"
+[tags.sim]
+base = 7.25
+amplitude = 0.25
+period_s = 150.0
+
+[[tags]]
+id = "conductivity"
+name = "电导率"
+unit = "µS/cm"
+register = 9
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "水质"
+[tags.sim]
+base = 420.0
+amplitude = 40.0
+period_s = 210.0
+
+[[tags]]
+id = "pump2_current"
+name = "2#泵电流"
+unit = "A"
+register = 10
+data_type = "u16"
+scale = 0.1
+decimals = 1
+group = "泵组"
+[tags.sim]
+base = 13.8
+amplitude = 1.5
+period_s = 66.0
+phase = 2.0
+
+[[tags]]
+id = "pump2_speed"
+name = "2#泵转速"
+unit = "rpm"
+register = 11
+data_type = "u16"
+scale = 1.0
+decimals = 0
+group = "泵组"
+[tags.sim]
+base = 1465.0
+amplitude = 10.0
+period_s = 36.0
+phase = 1.0
+
+[[tags]]
+id = "discharge_pressure"
+name = "管网压力"
+unit = "MPa"
+register = 12
+data_type = "u16"
+scale = 0.01
+decimals = 2
+group = "出水"
+[tags.sim]
+base = 0.42
+amplitude = 0.03
+period_s = 72.0
+
+[[alarms]]
+id = "tank_level_high"
+tag_id = "tank_level"
+name = "原水池液位高"
+level = "warning"
+condition = "high"
+threshold = 80.0
+delay_ms = 3000
+deadband = 2.0
+
+[[alarms]]
+id = "tank_level_low"
+tag_id = "tank_level"
+name = "原水池液位低"
+level = "warning"
+condition = "low"
+threshold = 30.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "motor_temp_high"
+tag_id = "motor_temp"
+name = "1#泵电机温度高"
+level = "critical"
+condition = "high"
+threshold = 75.0
+delay_ms = 5000
+deadband = 2.0
+
+[[alarms]]
+id = "pressure_low"
+tag_id = "pressure"
+name = "出水压力低"
+level = "warning"
+condition = "low"
+threshold = 0.35
+delay_ms = 3000
+deadband = 0.02
+
+[[alarms]]
+id = "ph_high"
+tag_id = "ph"
+name = "出水 pH 偏高"
+level = "info"
+condition = "high"
+threshold = 7.8
+delay_ms = 5000
+deadband = 0.1
+
+[[alarms]]
+id = "pump1_current_high"
+tag_id = "pump1_current"
+name = "1#泵电流高"
+level = "warning"
+condition = "high"
+threshold = 18.0
+delay_ms = 2000
+deadband = 0.5

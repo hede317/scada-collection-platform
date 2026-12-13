@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rust-scada · 边缘监控</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">RS</div>
+      <div class="brand-text">
+        <h1>rust-scada <span class="badge">v0.1</span></h1>
+        <p id="site-name">加载站点信息…</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <div id="conn" class="conn offline"><span class="dot"></span><span id="conn-text">连接中…</span></div>
+      <div id="clock" class="clock">--:--:--</div>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <label>点位总数</label>
+      <div class="kpi-value"><strong id="kpi-tags">0</strong><span>个</span></div>
+      <div class="kpi-foot" id="kpi-tags-foot">等待数据</div>
+    </div>
+    <div class="kpi">
+      <label>通信质量</label>
+      <div class="kpi-value"><strong id="kpi-good">0/0</strong><span>正常</span></div>
+    </div>
+    <div class="kpi alert-kpi">
+      <label>活跃报警</label>
+      <div class="kpi-value"><strong id="kpi-alarms">0</strong><span>条</span></div>
+      <div class="kpi-foot" id="kpi-alarms-foot">无活跃报警</div>
+    </div>
+    <div class="kpi">
+      <label>历史样本</label>
+      <div class="kpi-value"><strong id="kpi-history">0</strong><span>条</span></div>
+    </div>
+    <div class="kpi">
+      <label>运行时长</label>
+      <div class="kpi-value"><strong id="kpi-uptime">00:00:00</strong></div>
+    </div>
+  </section>
+
+  <main class="layout">
+    <section class="panel process-panel">
+      <div class="panel-head">
+        <h2>工艺流程</h2>
+        <span class="hint panel-tag">P&amp;ID · 水处理站</span>
+      </div>
+      <div class="process-wrap">
+        <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+          <defs>
+            <linearGradient id="waterGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#38e0f5" stop-opacity="0.95"/>
+              <stop offset="100%" stop-color="#0b84b8" stop-opacity="0.75"/>
+            </linearGradient>
+            <pattern id="gridPattern" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#16303f" stroke-width="0.6" opacity="0.55"/>
+            </pattern>
+            <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="4" result="blur"/>
+              <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+        </svg>
+        <svg id="process-water" class="process-svg active" data-scenario="water" viewBox="0 0 980 430" preserveAspectRatio="xMidYMid meet" aria-label="水处理工艺流程监视画面">
+          <rect x="0" y="0" width="980" height="430" fill="url(#gridPattern)" opacity="0.5"/>
+
+          <!-- 管道底层 -->
+          <g fill="none" stroke="#1c3a4e" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 22 58 H 160 V 110"/>
+            <path d="M 250 320 H 306 V 210 H 360"/>
+            <path d="M 306 320 H 360"/>
+            <path d="M 440 210 H 520 V 300"/>
+            <path d="M 440 320 H 520 V 300"/>
+            <path d="M 520 300 H 710"/>
+            <path d="M 890 210 H 948 V 58"/>
+          </g>
+          <!-- 管道流动动画层 -->
+          <g fill="none" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round" class="flow-layer">
+            <path d="M 22 58 H 160 V 110"/>
+            <path d="M 250 320 H 306 V 210 H 360"/>
+            <path d="M 306 320 H 360"/>
+            <path d="M 440 210 H 520 V 300"/>
+            <path d="M 440 320 H 520 V 300"/>
+            <path d="M 520 300 H 710"/>
+            <path d="M 890 210 H 948 V 58"/>
+          </g>
+
+          <!-- 原水池 -->
+          <g>
+            <rect x="70" y="110" width="180" height="260" rx="10" fill="#08131b" stroke="#24506a" stroke-width="2"/>
+            <rect id="liquid-left" x="76" y="354" width="168" height="10" rx="4" fill="url(#waterGrad)"/>
+            <rect x="70" y="110" width="180" height="260" rx="10" fill="none" stroke="#2b6b82" stroke-width="2"/>
+            <text x="160" y="96" text-anchor="middle" class="svg-label">原水池</text>
+            <text id="val-tank-level" x="160" y="245" text-anchor="middle" class="svg-big">--%</text>
+            <text x="160" y="268" text-anchor="middle" class="svg-sub">液位</text>
+          </g>
+
+          <!-- 1#泵 -->
+          <g id="pump1">
+            <circle id="pump1-body" cx="400" cy="210" r="40" fill="#0b1720" stroke="#2b6b82" stroke-width="2.5"/>
+            <g id="pump1-rotor" class="rotor">
+              <path d="M400 186 L410 208 L400 234 L390 208 Z" fill="#22d3ee" opacity="0.95"/>
+              <path d="M376 210 L398 200 L424 210 L398 220 Z" fill="#22d3ee" opacity="0.55"/>
+            </g>
+            <circle cx="400" cy="210" r="5" fill="#e6fbff"/>
+            <text x="400" y="144" text-anchor="middle" class="svg-label">1# 泵</text>
+            <text id="val-pump1" x="400" y="162" text-anchor="middle" class="svg-sub">-- A · -- °C</text>
+          </g>
+
+          <!-- 2#泵 -->
+          <g id="pump2">
+            <circle id="pump2-body" cx="400" cy="320" r="40" fill="#0b1720" stroke="#2b6b82" stroke-width="2.5"/>
+            <g id="pump2-rotor" class="rotor">
+              <path d="M400 296 L410 318 L400 344 L390 318 Z" fill="#22d3ee" opacity="0.95"/>
+              <path d="M376 320 L398 310 L424 320 L398 330 Z" fill="#22d3ee" opacity="0.55"/>
+            </g>
+            <circle cx="400" cy="320" r="5" fill="#e6fbff"/>
+            <text x="400" y="382" text-anchor="middle" class="svg-label">2# 泵</text>
+            <text id="val-pump2" x="400" y="402" text-anchor="middle" class="svg-sub">-- A</text>
+          </g>
+
+          <!-- 清水池 -->
+          <g>
+            <rect x="710" y="110" width="180" height="260" rx="10" fill="#08131b" stroke="#24506a" stroke-width="2"/>
+            <rect id="liquid-right" x="716" y="354" width="168" height="10" rx="4" fill="url(#waterGrad)"/>
+            <rect x="710" y="110" width="180" height="260" rx="10" fill="none" stroke="#2b6b82" stroke-width="2"/>
+            <text x="800" y="96" text-anchor="middle" class="svg-label">清水池</text>
+            <text id="val-ph" x="800" y="245" text-anchor="middle" class="svg-big">--</text>
+            <text x="800" y="268" text-anchor="middle" class="svg-sub">出水 pH</text>
+          </g>
+
+          <!-- 顶部测点卡片 -->
+          <g class="chip" transform="translate(22,16)">
+            <rect width="158" height="52" rx="8"/>
+            <text x="12" y="20" class="chip-label">进水流量</text>
+            <text id="val-inflow" x="12" y="40" class="chip-value">-- m³/h</text>
+          </g>
+          <g class="chip" transform="translate(800,16)">
+            <rect width="158" height="52" rx="8"/>
+            <text x="12" y="20" class="chip-label">出水压力</text>
+            <text id="val-pressure" x="12" y="40" class="chip-value">-- MPa</text>
+          </g>
+          <g class="chip" transform="translate(600,16)">
+            <rect width="170" height="52" rx="8"/>
+            <text x="12" y="20" class="chip-label">出水流量</text>
+            <text id="val-outflow" x="12" y="40" class="chip-value">-- m³/h</text>
+          </g>
+
+          <!-- 流向箭头标记 -->
+          <g fill="#22d3ee" opacity="0.85">
+            <polygon points="152,50 162,58 152,66"/>
+            <polygon points="512,292 520,300 512,308"/>
+            <polygon points="940,200 948,210 940,220"/>
+          </g>
+        </svg>
+
+        <!-- ============ 光伏储能 + 柴发微电网 ============ -->
+        <svg id="process-pv" class="process-svg" data-scenario="pv_microgrid" viewBox="0 0 980 430" preserveAspectRatio="xMidYMid meet" aria-label="光储柴微电网监视画面">
+          <rect x="0" y="0" width="980" height="430" fill="url(#gridPattern)" opacity="0.5"/>
+          <g fill="none" stroke="#1c3a4e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 210 110 H 260 V 210 H 300"/>
+            <path d="M 210 370 H 260 V 210"/>
+            <path d="M 390 260 V 300"/>
+            <path d="M 480 210 H 740"/>
+            <path d="M 740 120 V 335"/>
+          </g>
+          <g fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="flow-layer">
+            <path d="M 210 110 H 260 V 210 H 300"/>
+            <path d="M 210 370 H 260 V 210"/>
+            <path d="M 390 260 V 300"/>
+            <path d="M 480 210 H 740"/>
+            <path d="M 740 120 V 335"/>
+          </g>
+
+          <g>
+            <rect x="30" y="40" width="180" height="140" rx="10" class="device-box"/>
+            <g fill="#1d4ed8" stroke="#38bdf8" stroke-width="1">
+              <rect x="46" y="58" width="46" height="30"/><rect x="98" y="58" width="46" height="30"/><rect x="150" y="58" width="46" height="30"/>
+              <rect x="46" y="94" width="46" height="30"/><rect x="98" y="94" width="46" height="30"/><rect x="150" y="94" width="46" height="30"/>
+            </g>
+            <text x="120" y="148" text-anchor="middle" class="svg-label">光伏阵列</text>
+            <text x="120" y="170" text-anchor="middle" class="svg-value" data-tag="pv_power">--</text>
+          </g>
+
+          <g>
+            <rect x="30" y="330" width="180" height="80" rx="10" class="device-box"/>
+            <text x="120" y="354" text-anchor="middle" class="svg-label">电池组</text>
+            <rect x="48" y="366" width="144" height="18" rx="4" fill="#0a141c" stroke="#2b6b82"/>
+            <rect id="pv-soc-fill" x="51" y="369" width="0" height="12" fill="#22d3ee" rx="2"/>
+            <text x="120" y="402" text-anchor="middle" class="svg-sub">SOC <tspan data-tag="battery_soc" data-suffix="%">--</tspan> · <tspan data-tag="battery_temp">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="300" y="160" width="180" height="100" rx="10" class="device-box"/>
+            <text x="390" y="188" text-anchor="middle" class="svg-label">PCS 储能变流器</text>
+            <text x="390" y="218" text-anchor="middle" class="svg-value" data-tag="pcs_power">--</text>
+            <text x="390" y="242" text-anchor="middle" class="svg-sub">双向变流</text>
+          </g>
+
+          <g>
+            <rect x="300" y="300" width="180" height="90" rx="10" class="device-box"/>
+            <text x="390" y="328" text-anchor="middle" class="svg-label">柴油发电机</text>
+            <text x="390" y="356" text-anchor="middle" class="svg-value" data-tag="diesel_power">--</text>
+            <text x="390" y="376" text-anchor="middle" class="svg-sub">油位 <tspan data-tag="diesel_fuel" data-suffix="%">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="740" y="60" width="200" height="120" rx="10" class="device-box"/>
+            <text x="840" y="88" text-anchor="middle" class="svg-label">电网 / 变压器</text>
+            <text x="840" y="118" text-anchor="middle" class="svg-value" data-tag="frequency">--</text>
+            <text x="840" y="144" text-anchor="middle" class="svg-sub">并网 <tspan data-tag="grid_power">--</tspan></text>
+            <text x="840" y="164" text-anchor="middle" class="svg-sub">PF <tspan data-tag="power_factor">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="740" y="280" width="200" height="110" rx="10" class="device-box"/>
+            <text x="840" y="308" text-anchor="middle" class="svg-label">工厂负载</text>
+            <text x="840" y="340" text-anchor="middle" class="svg-value" data-tag="load_power">--</text>
+            <text x="840" y="362" text-anchor="middle" class="svg-sub">负荷功率</text>
+          </g>
+
+          <g class="chip" transform="translate(216,324)">
+            <rect width="74" height="28" rx="5"/>
+            <text x="37" y="19" text-anchor="middle" class="mini-value" data-tag="battery_current">--</text>
+          </g>
+        </svg>
+
+        <!-- ============ 智慧大棚 ============ -->
+        <svg id="process-greenhouse" class="process-svg" data-scenario="greenhouse" viewBox="0 0 980 430" preserveAspectRatio="xMidYMid meet" aria-label="智慧大棚监视画面">
+          <rect x="0" y="0" width="980" height="430" fill="url(#gridPattern)" opacity="0.5"/>
+          <circle cx="880" cy="60" r="26" fill="#fbbf24" opacity="0.8"/>
+          <path d="M 80 360 Q 490 20 900 360" fill="none" stroke="#2b6b82" stroke-width="4"/>
+          <path d="M 80 360 L 80 380 H 900 V 360" fill="none" stroke="#2b6b82" stroke-width="4"/>
+          <path d="M 180 360 Q 490 80 800 360" fill="none" stroke="#1c3a4e" stroke-width="2" stroke-dasharray="6 8"/>
+
+          <g>
+            <rect x="150" y="120" width="250" height="120" rx="10" class="device-box"/>
+            <text x="275" y="148" text-anchor="middle" class="svg-label">环境监测</text>
+            <text x="275" y="178" text-anchor="middle" class="svg-value" data-tag="air_temp">--</text>
+            <text x="275" y="202" text-anchor="middle" class="svg-sub">湿度 <tspan data-tag="air_humidity" data-suffix="%">--</tspan> · CO₂ <tspan data-tag="co2">--</tspan></text>
+            <text x="275" y="222" text-anchor="middle" class="svg-sub">光照 <tspan data-tag="light_lux">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="430" y="250" width="250" height="110" rx="10" class="device-box"/>
+            <text x="555" y="278" text-anchor="middle" class="svg-label">土壤监测</text>
+            <text x="555" y="306" text-anchor="middle" class="svg-value" data-tag="soil_moisture" data-suffix="%">--</text>
+            <text x="555" y="330" text-anchor="middle" class="svg-sub">土壤温度 <tspan data-tag="soil_temp">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="700" y="120" width="210" height="120" rx="10" class="device-box"/>
+            <text x="805" y="148" text-anchor="middle" class="svg-label">水肥一体化</text>
+            <text x="805" y="176" text-anchor="middle" class="svg-value" data-tag="water_ec">--</text>
+            <text x="805" y="200" text-anchor="middle" class="svg-sub">pH <tspan data-tag="water_ph">--</tspan></text>
+            <text x="805" y="220" text-anchor="middle" class="svg-sub">流量 <tspan data-tag="water_flow">--</tspan></text>
+          </g>
+
+          <g>
+            <circle cx="805" cy="300" r="38" fill="#0b1720" stroke="#2b6b82" stroke-width="2"/>
+            <g id="gh-fan-rotor" class="rotor">
+              <path d="M805 270 L813 295 L805 314 L797 295 Z" fill="#22d3ee" opacity="0.9"/>
+              <path d="M775 300 L800 292 L825 300 L800 308 Z" fill="#22d3ee" opacity="0.5"/>
+            </g>
+            <circle cx="805" cy="300" r="4" fill="#e6fbff"/>
+            <text x="805" y="360" text-anchor="middle" class="svg-sub">风机 <tspan data-tag="fan_speed">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="130" y="296" width="200" height="68" rx="8" class="device-box"/>
+            <text x="230" y="322" text-anchor="middle" class="svg-label">水肥泵 / 阀门</text>
+            <text x="230" y="346" text-anchor="middle" class="svg-sub">开度 <tspan data-tag="valve_open" data-suffix="%">--</tspan> · 泵 <tspan data-tag="pump_status" data-suffix="">--</tspan></text>
+          </g>
+        </svg>
+
+        <!-- ============ 制造产线 ============ -->
+        <svg id="process-factory" class="process-svg" data-scenario="factory" viewBox="0 0 980 430" preserveAspectRatio="xMidYMid meet" aria-label="制造产线监视画面">
+          <rect x="0" y="0" width="980" height="430" fill="url(#gridPattern)" opacity="0.5"/>
+
+          <g>
+            <rect x="30" y="60" width="220" height="140" rx="10" class="device-box"/>
+            <text x="140" y="88" text-anchor="middle" class="svg-label">总配电柜</text>
+            <text x="140" y="120" text-anchor="middle" class="svg-value" data-tag="main_power">--</text>
+            <text x="140" y="146" text-anchor="middle" class="svg-sub">电流 <tspan data-tag="main_current">--</tspan></text>
+            <text x="140" y="166" text-anchor="middle" class="svg-sub">电压 <tspan data-tag="voltage">--</tspan></text>
+            <circle cx="220" cy="80" r="5" fill="#34d399"/>
+          </g>
+
+          <g>
+            <rect x="320" y="60" width="260" height="140" rx="10" class="device-box"/>
+            <rect x="336" y="90" width="88" height="60" rx="8" fill="#0a141c" stroke="#2b6b82"/>
+            <text x="380" y="126" text-anchor="middle" class="svg-label">空压机</text>
+            <text x="442" y="102" class="svg-sub">压力 <tspan data-tag="air_pressure">--</tspan></text>
+            <text x="442" y="126" text-anchor="start" class="svg-sub">排气温度 <tspan data-tag="air_temp">--</tspan></text>
+            <text x="442" y="150" class="svg-sub">流量 <tspan data-tag="air_flow">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="650" y="60" width="290" height="140" rx="10" class="device-box"/>
+            <text x="795" y="88" text-anchor="middle" class="svg-label">产线状态</text>
+            <text x="795" y="118" text-anchor="middle" class="svg-value" data-tag="oee" data-suffix="%">--</text>
+            <text x="795" y="142" text-anchor="middle" class="svg-sub">OEE · 不良率 <tspan data-tag="scrap_rate" data-suffix="%">--</tspan></text>
+            <text x="795" y="166" text-anchor="middle" class="svg-sub">线速 <tspan data-tag="conveyor_speed">--</tspan> · 运行 <tspan data-tag="run_status">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="320" y="270" width="260" height="120" rx="10" class="device-box"/>
+            <text x="450" y="298" text-anchor="middle" class="svg-label">主轴 / 电机</text>
+            <text x="450" y="328" text-anchor="middle" class="svg-value" data-tag="vibration">--</text>
+            <text x="450" y="352" text-anchor="middle" class="svg-sub">振动 · 电机温度 <tspan data-tag="motor_temp">--</tspan></text>
+          </g>
+
+          <g>
+            <rect x="650" y="270" width="290" height="90" rx="10" class="device-box"/>
+            <text x="795" y="298" text-anchor="middle" class="svg-label">空压管网</text>
+            <path d="M 690 330 H 900" class="pipe thin"/>
+            <path d="M 780 316 L 790 330 L 780 344" fill="#22d3ee"/>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <aside class="panel alarm-panel">
+      <div class="panel-head">
+        <h2>实时报警</h2>
+        <span id="alarm-count" class="count">0</span>
+      </div>
+      <div id="alarm-list" class="alarm-list">
+        <div class="alarm-empty">等待数据…</div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="panel trend-panel">
+    <div class="panel-head">
+      <h2>实时趋势 <span id="trend-title" class="trend-title">—</span></h2>
+      <div id="trend-tabs" class="tabs"></div>
+    </div>
+    <div class="trend-body">
+      <canvas id="trend"></canvas>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span id="footer-info">rust-scada · 多协议采集 → Tag 引擎 → 历史存储 → WebSocket → Web 大屏</span>
+    <span id="last-update">等待数据…</span>
+  </footer>
+</div>
+<script src="/assets/app.js"></script>
+</body>
+</html>
