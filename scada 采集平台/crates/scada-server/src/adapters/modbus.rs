@@ -80,8 +80,8 @@ impl ModbusTcpClient {
             );
         }
         let mut regs = Vec::with_capacity(byte_count / 2);
-        for chunk in pdu[2..2 + byte_count].chunks_exact(2) {
-            regs.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+        for chunk in pdu[2..2 + byte_count].as_chunks::<2>().0 {
+            regs.push(u16::from_be_bytes(*chunk));
         }
         Ok(regs)
     }
