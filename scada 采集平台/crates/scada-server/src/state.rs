@@ -67,7 +67,12 @@ impl AppState {
     }
 
     pub fn mark_device_ok(&self, device_id: &str) {
-        if let Some(d) = self.devices.lock().unwrap().get_mut(device_id) {
+        if let Some(d) = self
+            .devices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(device_id)
+        {
             d.online = true;
             d.last_ok = Some(scada_core::now_ms());
             d.last_error = None;
@@ -75,14 +80,25 @@ impl AppState {
     }
 
     pub fn mark_device_error(&self, device_id: &str, error: String) {
-        if let Some(d) = self.devices.lock().unwrap().get_mut(device_id) {
+        if let Some(d) = self
+            .devices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(device_id)
+        {
             d.online = false;
             d.last_error = Some(error);
         }
     }
 
     pub fn device_statuses(&self) -> Vec<DeviceStatus> {
-        let mut devices: Vec<DeviceStatus> = self.devices.lock().unwrap().values().cloned().collect();
+        let mut devices: Vec<DeviceStatus> = self
+            .devices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .cloned()
+            .collect();
         devices.sort_by(|a, b| a.id.cmp(&b.id));
         devices
     }
@@ -96,6 +112,10 @@ impl AppState {
     }
 
     pub fn collector_online(&self) -> bool {
-        self.devices.lock().unwrap().values().any(|d| d.online)
+        self.devices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|d| d.online)
     }
 }

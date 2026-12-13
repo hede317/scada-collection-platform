@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
+use tower_http::trace::TraceLayer;
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -23,6 +24,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/history/{tag_id}", get(history))
         .route("/api/alarm-events", get(alarm_events))
         .route("/ws", get(ws_handler))
+        .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
 
@@ -96,7 +98,11 @@ fn build_snapshot(state: &AppState) -> SnapshotPayload {
         .iter()
         .filter(|t| t.quality == scada_core::Quality::Good)
         .count();
-    let alarms = state.alarms.lock().unwrap().snapshot();
+    let alarms = state
+        .alarms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .snapshot();
     let active_alarms = alarms.iter().filter(|a| a.active).count();
     SnapshotPayload {
         kind: "snapshot",
@@ -135,7 +141,11 @@ async fn devices(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 }
 
 async fn alarms(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let snapshot = state.alarms.lock().unwrap().snapshot();
+    let snapshot = state
+        .alarms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .snapshot();
     Json(serde_json::json!({ "alarms": snapshot }))
 }
 
@@ -155,9 +165,24 @@ async fn perform_ack(state: &AppState, alarm_id: &str) -> bool {
     }
 }
 
-async fn ack_alarm(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> impl IntoResponse {
+async fn ack_alarm(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let exists = state
+        .alarms
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .has_alarm(&id);
+    if !exists {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "alarm not found", "id": id })),
+        )
+            .into_response();
+    }
     let changed = perform_ack(&state, &id).await;
-    Json(serde_json::json!({ "ok": changed, "id": id }))
+    Json(serde_json::json!({ "ok": changed, "id": id })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -175,6 +200,22 @@ async fn history(
     let to = q.to.unwrap_or_else(scada_core::now_ms);
     let from = q.from.unwrap_or(to - 5 * 60 * 1000);
     let limit = q.limit.unwrap_or(2000).min(20000);
+
+    if !state.config.tags.iter().any(|t| t.id == tag_id) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "tag not found", "tag_id": tag_id })),
+        )
+            .into_response();
+    }
+    if from > to {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "from must be <= to" })),
+        )
+            .into_response();
+    }
+
     match state
         .historian
         .query_history(&tag_id, from, to, limit)
@@ -206,10 +247,7 @@ async fn alarm_events(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     }
 }
 
-async fn ws_handler(
-    ws: WebSocketUpgrade,
-    State(state): State<Arc<AppState>>,
-) -> impl IntoResponse {
+async fn ws_handler(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| ws_loop(socket, state))
 }
 

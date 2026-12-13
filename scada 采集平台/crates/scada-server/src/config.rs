@@ -1,7 +1,8 @@
-use scada_core::{
-    AlarmCondition, AlarmLevel, AlarmRule, DataType, RegisterKind, SimSpec, TagDef,
-};
+use scada_core::{AlarmCondition, AlarmLevel, AlarmRule, DataType, RegisterKind, SimSpec, TagDef};
 use serde::Deserialize;
+
+/// (device_id, register_kind) -> 已占用寄存器区间列表。
+type ModbusRangeMap = std::collections::HashMap<(String, String), Vec<(u32, u32, String)>>;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -321,27 +322,101 @@ impl Config {
 
     /// 校验配置一致性（应在 normalize() 之后调用）。
     pub fn validate(&self) -> anyhow::Result<()> {
-        use std::collections::HashSet;
+        use std::collections::{HashMap, HashSet};
+        use std::str::FromStr;
+
         let devices = self.effective_devices();
         let mut dev_ids = HashSet::new();
+        let mut device_map: HashMap<&str, &DeviceConfig> = HashMap::new();
         for d in &devices {
+            if d.id.trim().is_empty() {
+                anyhow::bail!("设备 id 不能为空");
+            }
             if !dev_ids.insert(d.id.as_str()) {
                 anyhow::bail!("存在重复的设备 id: {}", d.id);
             }
+            device_map.insert(d.id.as_str(), d);
         }
+
         let mut tag_ids = HashSet::new();
+        let mut modbus_ranges: ModbusRangeMap = HashMap::new();
         for t in &self.tags {
             if !tag_ids.insert(t.id.as_str()) {
                 anyhow::bail!("存在重复的点位 id: {}", t.id);
             }
-            if !dev_ids.contains(t.device_id.as_str()) {
-                anyhow::bail!(
+            let device = device_map.get(t.device_id.as_str()).ok_or_else(|| {
+                anyhow::anyhow!(
                     "点位 {} 的 device_id={} 未在 [[devices]] 中定义",
                     t.id,
                     t.device_id
-                );
+                )
+            })?;
+
+            if !t.scale.is_finite() || t.scale == 0.0 {
+                anyhow::bail!("点位 {} 的 scale 必须是非零有限数", t.id);
+            }
+            if !t.offset.is_finite() {
+                anyhow::bail!("点位 {} 的 offset 必须是有限数", t.id);
+            }
+
+            match device.protocol {
+                ProtocolType::OpcUa => {
+                    if !device.url.starts_with("opc.tcp://") {
+                        anyhow::bail!("OPC UA 设备 {} 的 url 必须以 opc.tcp:// 开头", device.id);
+                    }
+                    if t.node_id.trim().is_empty() {
+                        anyhow::bail!("OPC UA 点位 {} 缺少 node_id", t.id);
+                    }
+                    if ::opcua::types::NodeId::from_str(&t.node_id).is_err() {
+                        anyhow::bail!("OPC UA 点位 {} 的 node_id 非法: {}", t.id, t.node_id);
+                    }
+                }
+                ProtocolType::S7 => {
+                    if device.host.trim().is_empty() {
+                        anyhow::bail!("S7 设备 {} 的 host 不能为空", device.id);
+                    }
+                    let addr = t.s7.ok_or_else(|| {
+                        anyhow::anyhow!("S7 点位 {} 缺少 [tags.s7] 地址配置", t.id)
+                    })?;
+                    if addr.db < 1 {
+                        anyhow::bail!("S7 点位 {} 的 db 必须 >= 1", t.id);
+                    }
+                    if addr.offset < 0 {
+                        anyhow::bail!("S7 点位 {} 的 offset 不能为负数", t.id);
+                    }
+                }
+                ProtocolType::ModbusTcp => {
+                    if device.host.trim().is_empty() {
+                        anyhow::bail!("Modbus 设备 {} 的 host 不能为空", device.id);
+                    }
+                    let end = t.register as u32 + t.width() as u32;
+                    if end > 65_536 {
+                        anyhow::bail!("Modbus 点位 {} 寄存器越界: {}..{}", t.id, t.register, end);
+                    }
+                    modbus_ranges
+                        .entry((t.device_id.clone(), format!("{:?}", t.kind)))
+                        .or_default()
+                        .push((t.register as u32, end, t.id.clone()));
+                }
             }
         }
+
+        // 同设备、同寄存器区内的区间不能重叠，否则同一轮询会读到错位数据。
+        for ((device_id, kind), mut ranges) in modbus_ranges {
+            ranges.sort_by_key(|r| r.0);
+            for pair in ranges.windows(2) {
+                if pair[1].0 < pair[0].1 {
+                    anyhow::bail!(
+                        "Modbus 点位寄存器重叠: {} 与 {}（设备 {} / {}）",
+                        pair[0].2,
+                        pair[1].2,
+                        device_id,
+                        kind
+                    );
+                }
+            }
+        }
+
         let mut alarm_ids = HashSet::new();
         for a in &self.alarms {
             if !alarm_ids.insert(a.id.as_str()) {
@@ -349,6 +424,12 @@ impl Config {
             }
             if !tag_ids.contains(a.tag_id.as_str()) {
                 anyhow::bail!("报警 {} 引用了不存在的点位 {}", a.id, a.tag_id);
+            }
+            if !a.threshold.is_finite() {
+                anyhow::bail!("报警 {} 的 threshold 必须是有限数", a.id);
+            }
+            if !a.deadband.is_finite() || a.deadband < 0.0 {
+                anyhow::bail!("报警 {} 的 deadband 必须是非负有限数", a.id);
             }
         }
         Ok(())
@@ -418,26 +499,219 @@ impl Config {
                 ..DeviceConfig::default()
             }],
             tags: vec![
-                tag("tank_level", "原水池液位", "%", 0, DataType::U16, 0.1, 1, "原水池", sim(65.0, 14.0, 60.0)),
-                tag("inflow", "进水流量", "m³/h", 1, DataType::U32, 0.1, 1, "进水", sim(120.0, 18.0, 90.0)),
-                tag("outflow", "出水流量", "m³/h", 3, DataType::U16, 0.1, 1, "出水", sim(112.0, 14.0, 120.0)),
-                tag("pressure", "出水压力", "MPa", 4, DataType::U16, 0.01, 2, "出水", sim(0.46, 0.04, 60.0)),
-                tag("pump1_current", "1#泵电流", "A", 5, DataType::U16, 0.1, 1, "泵组", sim(14.5, 1.8, 48.0)),
-                tag("pump1_speed", "1#泵转速", "rpm", 6, DataType::U16, 1.0, 0, "泵组", sim(1470.0, 12.0, 30.0)),
-                tag("motor_temp", "1#泵电机温度", "°C", 7, DataType::U16, 0.1, 1, "泵组", SimSpec { base: 71.0, amplitude: 6.0, period_s: 240.0, phase: 1.2, noise: 1.5, ..Default::default() }),
-                tag("ph", "出水 pH", "pH", 8, DataType::U16, 0.01, 2, "水质", sim(7.25, 0.25, 150.0)),
-                tag("conductivity", "电导率", "µS/cm", 9, DataType::U16, 1.0, 0, "水质", sim(420.0, 40.0, 210.0)),
-                tag("pump2_current", "2#泵电流", "A", 10, DataType::U16, 0.1, 1, "泵组", SimSpec { base: 13.8, amplitude: 1.5, period_s: 66.0, phase: 2.0, ..Default::default() }),
-                tag("pump2_speed", "2#泵转速", "rpm", 11, DataType::U16, 1.0, 0, "泵组", SimSpec { base: 1465.0, amplitude: 10.0, period_s: 36.0, phase: 1.0, ..Default::default() }),
-                tag("discharge_pressure", "管网压力", "MPa", 12, DataType::U16, 0.01, 2, "出水", sim(0.42, 0.03, 72.0)),
+                tag(
+                    "tank_level",
+                    "原水池液位",
+                    "%",
+                    0,
+                    DataType::U16,
+                    0.1,
+                    1,
+                    "原水池",
+                    sim(65.0, 14.0, 60.0),
+                ),
+                tag(
+                    "inflow",
+                    "进水流量",
+                    "m³/h",
+                    1,
+                    DataType::U32,
+                    0.1,
+                    1,
+                    "进水",
+                    sim(120.0, 18.0, 90.0),
+                ),
+                tag(
+                    "outflow",
+                    "出水流量",
+                    "m³/h",
+                    3,
+                    DataType::U16,
+                    0.1,
+                    1,
+                    "出水",
+                    sim(112.0, 14.0, 120.0),
+                ),
+                tag(
+                    "pressure",
+                    "出水压力",
+                    "MPa",
+                    4,
+                    DataType::U16,
+                    0.01,
+                    2,
+                    "出水",
+                    sim(0.46, 0.04, 60.0),
+                ),
+                tag(
+                    "pump1_current",
+                    "1#泵电流",
+                    "A",
+                    5,
+                    DataType::U16,
+                    0.1,
+                    1,
+                    "泵组",
+                    sim(14.5, 1.8, 48.0),
+                ),
+                tag(
+                    "pump1_speed",
+                    "1#泵转速",
+                    "rpm",
+                    6,
+                    DataType::U16,
+                    1.0,
+                    0,
+                    "泵组",
+                    sim(1470.0, 12.0, 30.0),
+                ),
+                tag(
+                    "motor_temp",
+                    "1#泵电机温度",
+                    "°C",
+                    7,
+                    DataType::U16,
+                    0.1,
+                    1,
+                    "泵组",
+                    SimSpec {
+                        base: 71.0,
+                        amplitude: 6.0,
+                        period_s: 240.0,
+                        phase: 1.2,
+                        noise: 1.5,
+                        ..Default::default()
+                    },
+                ),
+                tag(
+                    "ph",
+                    "出水 pH",
+                    "pH",
+                    8,
+                    DataType::U16,
+                    0.01,
+                    2,
+                    "水质",
+                    sim(7.25, 0.25, 150.0),
+                ),
+                tag(
+                    "conductivity",
+                    "电导率",
+                    "µS/cm",
+                    9,
+                    DataType::U16,
+                    1.0,
+                    0,
+                    "水质",
+                    sim(420.0, 40.0, 210.0),
+                ),
+                tag(
+                    "pump2_current",
+                    "2#泵电流",
+                    "A",
+                    10,
+                    DataType::U16,
+                    0.1,
+                    1,
+                    "泵组",
+                    SimSpec {
+                        base: 13.8,
+                        amplitude: 1.5,
+                        period_s: 66.0,
+                        phase: 2.0,
+                        ..Default::default()
+                    },
+                ),
+                tag(
+                    "pump2_speed",
+                    "2#泵转速",
+                    "rpm",
+                    11,
+                    DataType::U16,
+                    1.0,
+                    0,
+                    "泵组",
+                    SimSpec {
+                        base: 1465.0,
+                        amplitude: 10.0,
+                        period_s: 36.0,
+                        phase: 1.0,
+                        ..Default::default()
+                    },
+                ),
+                tag(
+                    "discharge_pressure",
+                    "管网压力",
+                    "MPa",
+                    12,
+                    DataType::U16,
+                    0.01,
+                    2,
+                    "出水",
+                    sim(0.42, 0.03, 72.0),
+                ),
             ],
             alarms: vec![
-                alarm("tank_level_high", "tank_level", "原水池液位高", AlarmLevel::Warning, AlarmCondition::High, 80.0, 3000, 2.0),
-                alarm("tank_level_low", "tank_level", "原水池液位低", AlarmLevel::Warning, AlarmCondition::Low, 30.0, 5000, 2.0),
-                alarm("motor_temp_high", "motor_temp", "1#泵电机温度高", AlarmLevel::Critical, AlarmCondition::High, 75.0, 5000, 2.0),
-                alarm("pressure_low", "pressure", "出水压力低", AlarmLevel::Warning, AlarmCondition::Low, 0.35, 3000, 0.02),
-                alarm("ph_high", "ph", "出水 pH 偏高", AlarmLevel::Info, AlarmCondition::High, 7.8, 5000, 0.1),
-                alarm("pump1_current_high", "pump1_current", "1#泵电流高", AlarmLevel::Warning, AlarmCondition::High, 18.0, 2000, 0.5),
+                alarm(
+                    "tank_level_high",
+                    "tank_level",
+                    "原水池液位高",
+                    AlarmLevel::Warning,
+                    AlarmCondition::High,
+                    80.0,
+                    3000,
+                    2.0,
+                ),
+                alarm(
+                    "tank_level_low",
+                    "tank_level",
+                    "原水池液位低",
+                    AlarmLevel::Warning,
+                    AlarmCondition::Low,
+                    30.0,
+                    5000,
+                    2.0,
+                ),
+                alarm(
+                    "motor_temp_high",
+                    "motor_temp",
+                    "1#泵电机温度高",
+                    AlarmLevel::Critical,
+                    AlarmCondition::High,
+                    75.0,
+                    5000,
+                    2.0,
+                ),
+                alarm(
+                    "pressure_low",
+                    "pressure",
+                    "出水压力低",
+                    AlarmLevel::Warning,
+                    AlarmCondition::Low,
+                    0.35,
+                    3000,
+                    0.02,
+                ),
+                alarm(
+                    "ph_high",
+                    "ph",
+                    "出水 pH 偏高",
+                    AlarmLevel::Info,
+                    AlarmCondition::High,
+                    7.8,
+                    5000,
+                    0.1,
+                ),
+                alarm(
+                    "pump1_current_high",
+                    "pump1_current",
+                    "1#泵电流高",
+                    AlarmLevel::Warning,
+                    AlarmCondition::High,
+                    18.0,
+                    2000,
+                    0.5,
+                ),
             ],
         }
     }
@@ -510,7 +784,11 @@ mod tests {
         assert_eq!(cfg.alarms.len(), 6);
         assert_eq!(cfg.effective_devices().len(), 1);
         for alarm in &cfg.alarms {
-            assert!(cfg.tags.iter().any(|t| t.id == alarm.tag_id), "报警 {} 引用了不存在的点位", alarm.id);
+            assert!(
+                cfg.tags.iter().any(|t| t.id == alarm.tag_id),
+                "报警 {} 引用了不存在的点位",
+                alarm.id
+            );
         }
     }
 
@@ -539,7 +817,10 @@ mod tests {
         let cfg: Config = toml::from_str(text).unwrap();
         assert!(!cfg.tags.is_empty());
         assert!(cfg.tags.iter().all(|t| t.sim.is_some()));
-        assert!(cfg.alarms.iter().all(|a| cfg.tags.iter().any(|t| t.id == a.tag_id)));
+        assert!(cfg
+            .alarms
+            .iter()
+            .all(|a| cfg.tags.iter().any(|t| t.id == a.tag_id)));
     }
 
     #[test]
@@ -555,14 +836,21 @@ mod tests {
         for (name, text) in [
             ("water", include_str!("../../../configs/water.toml")),
             ("pv", include_str!("../../../configs/pv-microgrid.toml")),
-            ("greenhouse", include_str!("../../../configs/greenhouse.toml")),
+            (
+                "greenhouse",
+                include_str!("../../../configs/greenhouse.toml"),
+            ),
             ("factory", include_str!("../../../configs/factory.toml")),
         ] {
             let mut cfg: Config = toml::from_str(text).unwrap();
             cfg.normalize();
-            cfg.validate().unwrap_or_else(|e| panic!("{name} 配置校验失败: {e}"));
+            cfg.validate()
+                .unwrap_or_else(|e| panic!("{name} 配置校验失败: {e}"));
             assert!(!cfg.tags.is_empty(), "{name} tags 不应为空");
-            assert!(cfg.tags.iter().all(|t| t.sim.is_some()), "{name} 应全部有 sim");
+            assert!(
+                cfg.tags.iter().all(|t| t.sim.is_some()),
+                "{name} 应全部有 sim"
+            );
         }
     }
 
@@ -586,6 +874,39 @@ mod tests {
         cfg.normalize();
         assert!(cfg.validate().is_ok());
         cfg.tags[0].device_id = "missing_dev".into();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_numeric_and_overlap() {
+        let mut cfg = Config::demo();
+        cfg.normalize();
+        cfg.tags[0].scale = 0.0;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::demo();
+        cfg.normalize();
+        cfg.alarms[0].deadband = -1.0;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::demo();
+        cfg.normalize();
+        cfg.tags[1].register = cfg.tags[0].register; // u32 与 u16 起始重叠
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn validate_checks_protocol_required_fields() {
+        let mut cfg = Config::demo();
+        cfg.normalize();
+        cfg.devices[0].protocol = ProtocolType::OpcUa;
+        cfg.devices[0].url = "http://not-opcua".into();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::demo();
+        cfg.normalize();
+        cfg.devices[0].protocol = ProtocolType::S7;
+        // demo 点位没有 s7 地址
         assert!(cfg.validate().is_err());
     }
 

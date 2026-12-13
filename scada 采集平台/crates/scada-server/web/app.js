@@ -135,6 +135,7 @@
 
   function updateProcess(tags) {
     updateBoundTags(tags);
+    markFlowState(tags);
     if (state.scenario !== "water") {
       updateScenarioSpecial(tags);
       return;
@@ -170,16 +171,49 @@
     const p2 = $("pump2-rotor");
     const speed1 = tags.pump1_speed ? tags.pump1_speed.value : 1470;
     const speed2 = tags.pump2_speed ? tags.pump2_speed.value : 1465;
+    const p1Online = tags.pump1_speed?.quality === "GOOD" && tags.pump1_current?.quality === "GOOD";
+    const p2Online = tags.pump2_speed?.quality === "GOOD" && tags.pump2_current?.quality === "GOOD";
     p1.style.animationDuration = `${clamp(1800 / Math.max(1, speed1), 0.45, 2.2)}s`;
     p2.style.animationDuration = `${clamp(1800 / Math.max(1, speed2), 0.45, 2.2)}s`;
+    p1.style.animationPlayState = p1Online ? "running" : "paused";
+    p2.style.animationPlayState = p2Online ? "running" : "paused";
 
-    // 电机温度超过 75°C 时泵体描边变橙（与报警阈值一致）
-    const hot = tags.motor_temp && tags.motor_temp.value > 75;
-    $("pump1-body").style.stroke = hot ? "#fb923c" : "#2b6b82";
-    $("pump1-body").style.filter = hot ? "drop-shadow(0 0 8px rgba(251,146,60,.55))" : "none";
+    // 泵体告警色由服务端报警快照驱动，避免前端写死阈值与配置脱节。
+    const pumpAlarm = highestAlarm("motor_temp") || highestAlarm("pump1_current");
+    const alarmColor = pumpAlarm
+      ? pumpAlarm.level === "critical"
+        ? "#f87171"
+        : pumpAlarm.level === "warning"
+        ? "#fb923c"
+        : "#38bdf8"
+      : "#2b6b82";
+    $("pump1-body").style.stroke = alarmColor;
+    $("pump1-body").style.filter = pumpAlarm
+      ? `drop-shadow(0 0 8px ${alarmColor}88)`
+      : "none";
 
-    const p1current = tags.pump1_current ? tags.pump1_current.value : 0;
-    $("pump1-body").style.stroke = p1current > 18 ? "#f87171" : hot ? "#fb923c" : "#2b6b82";
+    const tempChip = $("motor-temp-chip");
+    if (tempChip) {
+      const tempAlarm = highestAlarm("motor_temp");
+      tempChip.classList.toggle("warn", tempAlarm?.level === "warning");
+      tempChip.classList.toggle("critical", tempAlarm?.level === "critical");
+    }
+  }
+
+  function highestAlarm(tagId) {
+    const alarms = state.snapshot?.alarms || [];
+    return (
+      alarms
+        .filter((a) => a.tag_id === tagId && a.active)
+        .sort((a, b) => (levelOrder[a.level] ?? 9) - (levelOrder[b.level] ?? 9))[0] || null
+    );
+  }
+
+  function markFlowState(tags) {
+    const svg = document.querySelector(".process-svg.active");
+    if (!svg) return;
+    const anyBad = Object.values(tags).some((t) => t.quality !== "GOOD");
+    svg.classList.toggle("flow-paused", anyBad);
   }
 
   function clamp(v, lo, hi) {
@@ -258,15 +292,22 @@
       .join("");
 
     list.querySelectorAll("[data-ack]").forEach((btn) => {
-      btn.addEventListener("click", () => ackAlarm(btn.getAttribute("data-ack")));
+      btn.addEventListener("click", () => ackAlarm(btn.getAttribute("data-ack"), btn));
     });
   }
 
-  async function ackAlarm(id) {
+  async function ackAlarm(id, btn) {
+    if (btn) btn.disabled = true;
     try {
-      await fetch(`/api/alarms/${encodeURIComponent(id)}/ack`, { method: "POST" });
+      const res = await fetch(`/api/alarms/${encodeURIComponent(id)}/ack`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await initialLoad();
     } catch (e) {
       console.warn("ack failed", e);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "重试";
+      }
     }
   }
 
@@ -303,7 +344,8 @@
     box.querySelectorAll("[data-tag]").forEach((btn) => {
       btn.addEventListener("click", () => selectTag(btn.getAttribute("data-tag")));
     });
-    selectTag(state.selected, false);
+    // 首次渲染就拉取当前选中点位的历史，打开页面即可看到最近 5 分钟曲线。
+    selectTag(state.selected, true);
   }
 
   async function selectTag(id, fetchHistory = true) {
@@ -316,8 +358,13 @@
         const res = await fetch(`/api/history/${encodeURIComponent(id)}?limit=400`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data.samples) && data.samples.length) {
-            state.history[id] = data.samples.map((s) => ({ ts: s.ts, value: s.value }));
+          if (Array.isArray(data.samples)) {
+            const samples = data.samples.map((s) => ({ ts: s.ts, value: s.value }));
+            const lastFetched = samples.length ? samples[samples.length - 1].ts : 0;
+            const existing = state.history[id] || [];
+            // 保留 WebSocket 在请求期间刚收到的新点，避免切换标签时丢实时数据。
+            const newer = existing.filter((p) => p.ts > lastFetched);
+            state.history[id] = samples.concat(newer);
           }
         }
       } catch (e) {
@@ -332,8 +379,13 @@
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const targetW = Math.max(1, Math.floor(rect.width * dpr));
+    const targetH = Math.max(1, Math.floor(rect.height * dpr));
+    // 只有尺寸变化时才重分配 Canvas，避免每秒触发显存重分配。
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -426,7 +478,8 @@
       ctx.restore();
       ctx.fillStyle = "rgba(251, 146, 60, 0.85)";
       ctx.textAlign = "left";
-      ctx.fillText(`阈值 ${r.threshold}`, pad.l + 4, y - 4);
+      const labelY = Math.min(pad.t + plotH - 4, Math.max(pad.t + 12, y - 4));
+      ctx.fillText(`阈值 ${r.threshold}`, pad.l + 4, labelY);
     }
 
     // 曲线 + 渐变填充

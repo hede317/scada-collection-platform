@@ -1,0 +1,20 @@
+[Unit]
+Description=rust-scada 工业 SCADA 边缘网关
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scada
+Group=scada
+WorkingDirectory=/opt/rust-scada
+EnvironmentFile=-/etc/rust-scada.env
+ExecStart=/usr/local/bin/scada-server --config /opt/rust-scada/config.toml
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

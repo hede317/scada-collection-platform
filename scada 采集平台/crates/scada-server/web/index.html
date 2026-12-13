@@ -99,7 +99,7 @@
             <rect id="liquid-left" x="76" y="354" width="168" height="10" rx="4" fill="url(#waterGrad)"/>
             <rect x="70" y="110" width="180" height="260" rx="10" fill="none" stroke="#2b6b82" stroke-width="2"/>
             <text x="160" y="96" text-anchor="middle" class="svg-label">原水池</text>
-            <text id="val-tank-level" x="160" y="245" text-anchor="middle" class="svg-big">--%</text>
+            <text id="val-tank-level" x="160" y="245" text-anchor="middle" class="svg-big" data-tag="tank_level" data-suffix="%">--%</text>
             <text x="160" y="268" text-anchor="middle" class="svg-sub">液位</text>
           </g>
 
@@ -124,7 +124,7 @@
             </g>
             <circle cx="400" cy="320" r="5" fill="#e6fbff"/>
             <text x="400" y="382" text-anchor="middle" class="svg-label">2# 泵</text>
-            <text id="val-pump2" x="400" y="402" text-anchor="middle" class="svg-sub">-- A</text>
+            <text id="val-pump2" x="400" y="402" text-anchor="middle" class="svg-sub" data-tag="pump2_current" data-decimals="1">-- A</text>
           </g>
 
           <!-- 清水池 -->
@@ -133,7 +133,7 @@
             <rect id="liquid-right" x="716" y="354" width="168" height="10" rx="4" fill="url(#waterGrad)"/>
             <rect x="710" y="110" width="180" height="260" rx="10" fill="none" stroke="#2b6b82" stroke-width="2"/>
             <text x="800" y="96" text-anchor="middle" class="svg-label">清水池</text>
-            <text id="val-ph" x="800" y="245" text-anchor="middle" class="svg-big">--</text>
+            <text id="val-ph" x="800" y="245" text-anchor="middle" class="svg-big" data-tag="ph" data-decimals="2" data-suffix="">--</text>
             <text x="800" y="268" text-anchor="middle" class="svg-sub">出水 pH</text>
           </g>
 
@@ -141,17 +141,17 @@
           <g class="chip" transform="translate(22,16)">
             <rect width="158" height="52" rx="8"/>
             <text x="12" y="20" class="chip-label">进水流量</text>
-            <text id="val-inflow" x="12" y="40" class="chip-value">-- m³/h</text>
+            <text id="val-inflow" x="12" y="40" class="chip-value" data-tag="inflow" data-decimals="1">-- m³/h</text>
           </g>
           <g class="chip" transform="translate(800,16)">
             <rect width="158" height="52" rx="8"/>
             <text x="12" y="20" class="chip-label">出水压力</text>
-            <text id="val-pressure" x="12" y="40" class="chip-value">-- MPa</text>
+            <text id="val-pressure" x="12" y="40" class="chip-value" data-tag="pressure" data-decimals="2">-- MPa</text>
           </g>
           <g class="chip" transform="translate(600,16)">
             <rect width="170" height="52" rx="8"/>
             <text x="12" y="20" class="chip-label">出水流量</text>
-            <text id="val-outflow" x="12" y="40" class="chip-value">-- m³/h</text>
+            <text id="val-outflow" x="12" y="40" class="chip-value" data-tag="outflow" data-decimals="1">-- m³/h</text>
           </g>
 
           <!-- 流向箭头标记 -->

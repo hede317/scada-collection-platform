@@ -23,9 +23,9 @@
 
 ## 验证结果
 
-1. `cargo test --workspace`：**33 个测试全部通过**
-   - scada-core：19 个（Tag 解码、S7 字节解码、Tag 引擎按设备隔离、报警、SQLite Historian）
-   - scada-server：14 个（Modbus 窗口、配置解析、场景文件解析、PG 集成、归一化）
+1. `cargo test --workspace`：**39 个测试全部通过**
+   - scada-core：20 个（Tag 解码、S7 字节解码、Tag 引擎按设备隔离、报警、SQLite Historian）
+   - scada-server：19 个（Modbus 窗口、配置解析、场景文件解析、PG 集成、归一化）
 2. PostgreSQL 集成测试：`pg_historian_roundtrip` 通过（写入/查询/count/purge/报警事件）
 3. 光伏储能场景（SQLite）：
    - 14 点位全部 GOOD，设备在线

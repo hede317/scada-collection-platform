@@ -32,6 +32,9 @@ pub async fn run_device(state: Arc<AppState>, device: DeviceConfig) {
     );
 
     let mut ticker = tokio::time::interval(Duration::from_millis(poll_ms));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let base_backoff = state.config.collector.reconnect_delay_ms.max(500);
+    let mut backoff_ms = base_backoff;
     loop {
         ticker.tick().await;
         match adapter.read(&tags).await {
@@ -50,15 +53,14 @@ pub async fn run_device(state: Arc<AppState>, device: DeviceConfig) {
                     }
                 }
                 state.mark_device_ok(&device.id);
+                backoff_ms = base_backoff;
             }
             Err(e) => {
                 tracing::warn!(device = %device.id, protocol = adapter.protocol_name(), error = %e, "设备采集失败");
                 state.tags.set_device_quality(&device.id, Quality::Bad);
                 state.mark_device_error(&device.id, e.to_string());
-                tokio::time::sleep(Duration::from_millis(
-                    state.config.collector.reconnect_delay_ms,
-                ))
-                .await;
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                backoff_ms = (backoff_ms.saturating_mul(2)).min(30_000);
             }
         }
     }
@@ -68,6 +70,7 @@ pub async fn run_device(state: Arc<AppState>, device: DeviceConfig) {
 pub async fn run_alarm_loop(state: Arc<AppState>) {
     let interval_ms = state.config.collector.poll_interval_ms.max(200);
     let mut ticker = tokio::time::interval(Duration::from_millis(interval_ms));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_history = Instant::now() - Duration::from_secs(3600);
 
     loop {
@@ -75,7 +78,10 @@ pub async fn run_alarm_loop(state: Arc<AppState>) {
         let ts = now_ms();
 
         let events = {
-            let mut alarms = state.alarms.lock().unwrap();
+            let mut alarms = state
+                .alarms
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let values = state.tags.value_map();
             let (_, events) = alarms.evaluate(&values, ts);
             events
@@ -95,7 +101,8 @@ pub async fn run_alarm_loop(state: Arc<AppState>) {
             );
         }
 
-        if last_history.elapsed() >= Duration::from_millis(state.config.historian.sample_interval_ms)
+        if last_history.elapsed()
+            >= Duration::from_millis(state.config.historian.sample_interval_ms)
         {
             let values = state.tags.snapshot();
             match state.historian.append_samples(&values).await {

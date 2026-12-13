@@ -197,7 +197,7 @@ impl AlarmEngine {
                     level: st.rule.level,
                     condition: st.rule.condition,
                     threshold: st.rule.threshold,
-                    value: st.last_value,
+                    value: st.last_value.is_finite().then_some(st.last_value),
                     state,
                     active: st.active,
                     acked: st.acked,
@@ -211,6 +211,11 @@ impl AlarmEngine {
 
     pub fn active_count(&self) -> usize {
         self.states.iter().filter(|s| s.active).count()
+    }
+
+    /// 是否存在指定报警 ID（用于 API 区分 404 与“无可确认状态”）。
+    pub fn has_alarm(&self, alarm_id: &str) -> bool {
+        self.states.iter().any(|s| s.rule.id == alarm_id)
     }
 }
 

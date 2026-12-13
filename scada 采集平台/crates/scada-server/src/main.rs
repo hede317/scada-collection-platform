@@ -22,19 +22,63 @@ struct Args {
     port: Option<u16>,
 }
 
-fn parse_args() -> Args {
+fn parse_args() -> Result<Args, String> {
     let mut args = Args::default();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--demo" => args.demo = true,
-            "--config" => args.config = it.next(),
-            "--port" => args.port = it.next().and_then(|p| p.parse().ok()),
+            "--config" => {
+                let value = it
+                    .next()
+                    .ok_or_else(|| "--config 需要一个文件路径".to_string())?;
+                if value.starts_with("--") {
+                    return Err("--config 需要一个文件路径".into());
+                }
+                args.config = Some(value);
+            }
+            "--port" => {
+                let value = it
+                    .next()
+                    .ok_or_else(|| "--port 需要一个端口号".to_string())?;
+                let port: u16 = value
+                    .parse()
+                    .map_err(|_| format!("--port 端口号非法: {}", value))?;
+                args.port = Some(port);
+            }
             "-h" | "--help" => args.help = true,
-            other => eprintln!("未知参数: {other}"),
+            other => return Err(format!("未知参数: {other}")),
         }
     }
-    args
+    Ok(args)
+}
+
+/// 监听 Ctrl+C 与 Unix SIGTERM，供 axum 优雅停机使用。
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::error!(error = %e, "监听 Ctrl+C 失败");
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(e) => tracing::error!(error = %e, "监听 SIGTERM 失败"),
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("收到退出信号，正在优雅停机…");
 }
 
 fn print_help() {
@@ -67,7 +111,14 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let args = parse_args();
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("参数错误: {e}");
+            print_help();
+            return Err(anyhow::anyhow!(e));
+        }
+    };
     if args.help {
         print_help();
         return Ok(());
@@ -111,7 +162,10 @@ async fn main() -> anyhow::Result<()> {
     if args.demo {
         use std::collections::BTreeMap;
         let mut grouped: BTreeMap<String, Vec<scada_core::TagDef>> = BTreeMap::new();
-        for d in devices.iter().filter(|d| d.protocol == ProtocolType::ModbusTcp) {
+        for d in devices
+            .iter()
+            .filter(|d| d.protocol == ProtocolType::ModbusTcp)
+        {
             let bind = format!("{}:{}", d.host, d.port);
             let dev_tags: Vec<_> = cfg
                 .tags
@@ -122,7 +176,10 @@ async fn main() -> anyhow::Result<()> {
             grouped.entry(bind).or_default().extend(dev_tags);
         }
         if grouped.is_empty() {
-            let bind = format!("{}:{}", cfg.collector.modbus_host, cfg.collector.modbus_port);
+            let bind = format!(
+                "{}:{}",
+                cfg.collector.modbus_host, cfg.collector.modbus_port
+            );
             grouped.insert(bind, cfg.tags.clone());
         }
         for (bind, sim_tags) in grouped {
@@ -164,6 +221,8 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("SCADA Web 监控已启动: http://{}", addr);
     tracing::info!("API: /api/snapshot  /api/devices  /api/history/:tag  /ws");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     Ok(())
 }

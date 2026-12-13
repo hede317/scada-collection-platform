@@ -1,4 +1,4 @@
-# scada 采集平台（审计镜像）
+# scada 采集平台（公开审计镜像）
 
 本仓库是 rust-scada 的公开审计镜像，代码与文档位于 [`scada 采集平台/`](./scada%20%E9%87%87%E9%9B%86%E5%B9%B3%E5%8F%B0)。
 
@@ -13,5 +13,11 @@
 1. [`scada 采集平台/docs/AUDIT-CHECKLIST.md`](./scada%20%E9%87%87%E9%9B%86%E5%B9%B3%E5%8F%B0/docs/AUDIT-CHECKLIST.md)
 2. [`scada 采集平台/docs/ARCHITECTURE.md`](./scada%20%E9%87%87%E9%9B%86%E5%B9%B3%E5%8F%B0/docs/ARCHITECTURE.md)
 3. [`scada 采集平台/README.md`](./scada%20%E9%87%87%E9%9B%86%E5%B9%B3%E5%8F%B0/README.md)
+
+审计修复记录：
+
+- [`scada 采集平台/issues/2026-12-13-rust-scada-audit-fixes.md`](./scada%20%E9%87%87%E9%9B%86%E5%B9%B3%E5%8F%B0/issues/2026-12-13-rust-scada-audit-fixes.md)
+
+当前验证：`cargo test --workspace` 39 项通过；`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo fmt --check` 通过。
 
 License: MIT

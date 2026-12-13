@@ -50,7 +50,7 @@
 
 | 项目 | 命令 | 结果 |
 | --- | --- | --- |
-| 单元测试 | `cargo test --workspace` | 33 个测试通过（2026-12-13） |
+| 单元测试 | `cargo test --workspace` | 39 个测试通过（2026-12-13） |
 | PostgreSQL 集成 | `TEST_DATABASE_URL=postgres://hedeyou@127.0.0.1:5432/scada_test cargo test -p scada-server pg_historian_roundtrip -- --nocapture` | 通过 |
 | 光伏储能场景 | `cargo run -p scada-server -- --demo --config configs/pv-microgrid.toml` | 14 点位 GOOD、报警触发、MQTT/Webhook 收到 |
 | 智慧大棚场景 | `cargo run -p scada-server -- --demo --config configs/greenhouse.toml` | 12 点位 GOOD |

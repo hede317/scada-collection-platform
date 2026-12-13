@@ -59,19 +59,27 @@ pub fn spawn(state: Arc<AppState>) {
                 if tag.quality != scada_core::Quality::Good || !tag.value.is_finite() {
                     continue;
                 }
-                let factor = 10f64.powi(tag.decimals as i32);
-                let rounded = (tag.value * factor).round() / factor;
+                let decimals = tag.decimals.min(10);
+                let factor = 10f64.powi(decimals as i32);
+                let mut rounded = (tag.value * factor).round() / factor;
+                if rounded == 0.0 {
+                    rounded = 0.0; // 避免 JSON 出现 -0.0
+                }
                 properties.insert(tag.id, serde_json::json!(rounded));
             }
             if properties.is_empty() {
                 continue;
             }
             let payload = serde_json::json!({ "properties": properties }).to_string();
-            if let Err(e) = client
-                .publish(&topic, QoS::AtLeastOnce, false, payload)
-                .await
+            match tokio::time::timeout(
+                Duration::from_secs(2),
+                client.publish(&topic, QoS::AtLeastOnce, false, payload),
+            )
+            .await
             {
-                tracing::warn!(error = %e, "JetLinks MQTT 发布失败");
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!(error = %e, "JetLinks MQTT 发布失败"),
+                Err(_) => tracing::warn!("JetLinks MQTT 发布超时，跳过本轮"),
             }
         }
     });

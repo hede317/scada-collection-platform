@@ -55,6 +55,13 @@ impl OpcUaAdapter {
     }
 }
 
+/// 把 OPC UA 原始值按点位定义换算成工程值。
+/// OPC UA 与 Modbus/S7 共用同一套 `scale/offset` 语义，避免不同协议下量纲不一致。
+fn engineering_value(raw: f64, scale: f64, offset: f64) -> Option<f64> {
+    let value = raw * scale + offset;
+    value.is_finite().then_some(value)
+}
+
 fn variant_to_f64(v: &Variant) -> Option<f64> {
     let val = match v {
         Variant::Boolean(b) => Some(if *b { 1.0 } else { 0.0 }),
@@ -86,7 +93,8 @@ impl ProtocolAdapter for OpcUaAdapter {
         }
         let session = self.session.clone().unwrap();
 
-        let pairs: Vec<(String, ReadValueId)> = tags
+        // 保留每个点位的 scale/offset，读取后统一换算工程值。
+        let entries: Vec<(String, f64, f64, ReadValueId)> = tags
             .iter()
             .filter(|t| !t.node_id.is_empty())
             .map(|t| {
@@ -94,6 +102,8 @@ impl ProtocolAdapter for OpcUaAdapter {
                     .map_err(|e| anyhow!("非法 OPC UA NodeId {}: {:?}", t.node_id, e))?;
                 Ok((
                     t.id.clone(),
+                    t.scale,
+                    t.offset,
                     ReadValueId {
                         node_id,
                         attribute_id: AttributeId::Value as u32,
@@ -103,10 +113,10 @@ impl ProtocolAdapter for OpcUaAdapter {
                 ))
             })
             .collect::<anyhow::Result<_>>()?;
-        if pairs.is_empty() {
+        if entries.is_empty() {
             return Ok(Vec::new());
         }
-        let read_ids: Vec<ReadValueId> = pairs.iter().map(|(_, r)| r.clone()).collect();
+        let read_ids: Vec<ReadValueId> = entries.iter().map(|(_, _, _, r)| r.clone()).collect();
 
         let values: Vec<DataValue> =
             match tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<DataValue>> {
@@ -129,15 +139,39 @@ impl ProtocolAdapter for OpcUaAdapter {
             };
 
         let mut out = Vec::new();
-        for ((tag_id, _), dv) in pairs.iter().zip(values.iter()) {
-            if let Some(v) = dv.value.as_ref().and_then(variant_to_f64) {
-                out.push((tag_id.clone(), v));
+        for ((tag_id, scale, offset, _), dv) in entries.iter().zip(values.iter()) {
+            if let Some(raw) = dv.value.as_ref().and_then(variant_to_f64) {
+                if let Some(value) = engineering_value(raw, *scale, *offset) {
+                    out.push((tag_id.clone(), value));
+                } else {
+                    tracing::warn!(tag = %tag_id, raw, scale, offset, "OPC UA 工程值换算后非有限数，跳过");
+                }
             } else if let Some(status) = dv.status.as_ref() {
                 if status.is_bad() {
-                    return Err(anyhow!("OPC UA 节点 {} 读取失败: {:?}", tag_id, status));
+                    // 单点权限/断线/节点不存在不应拖垮同设备其他点位；
+                    // 未放入 out 的点位由 collector 按设备维度置 Bad。
+                    tracing::warn!(tag = %tag_id, status = ?status, "OPC UA 节点质量异常，跳过该点");
                 }
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engineering_applies_scale_and_offset() {
+        assert_eq!(engineering_value(550.0, 0.1, -5.0), Some(50.0));
+        assert_eq!(engineering_value(720.0, 1.0, 0.0), Some(720.0));
+    }
+
+    #[test]
+    fn engineering_filters_non_finite() {
+        assert_eq!(engineering_value(f64::INFINITY, 1.0, 0.0), None);
+        assert_eq!(engineering_value(1.0, f64::NAN, 0.0), None);
+        assert_eq!(engineering_value(1.0, 1.0, f64::NEG_INFINITY), None);
     }
 }

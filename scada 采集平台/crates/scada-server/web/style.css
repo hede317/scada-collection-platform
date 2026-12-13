@@ -251,6 +251,11 @@ html, body {
   stroke-dasharray: 12 20;
   animation: dashFlow 1.4s linear infinite;
 }
+.flow-paused .flow-layer path,
+.flow-paused .pipe {
+  animation-play-state: paused;
+  opacity: 0.25;
+}
 @keyframes dashFlow { to { stroke-dashoffset: -32; } }
 
 .rotor {

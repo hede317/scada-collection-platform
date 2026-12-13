@@ -1,17 +1,21 @@
 use crate::config::{HistorianBackend, HistorianConfig};
+use deadpool_postgres::{Config as PgPoolConfig, Pool, Runtime};
 use scada_core::{AlarmEvent, AlarmEventRow, Quality, Sample, TagValue};
+use std::sync::Arc;
 use tokio_postgres::NoTls;
 
 /// 历史存储抽象：边缘单机用 SQLite，多站点/中心部署用 PostgreSQL + TimescaleDB。
 pub enum HistorianStore {
-    Sqlite(scada_core::Historian),
+    Sqlite(Arc<scada_core::Historian>),
     Postgres(PgHistorian),
 }
 
 impl HistorianStore {
     pub async fn open(cfg: &HistorianConfig) -> anyhow::Result<Self> {
         match cfg.backend {
-            HistorianBackend::Sqlite => Ok(Self::Sqlite(scada_core::Historian::open(&cfg.path)?)),
+            HistorianBackend::Sqlite => Ok(Self::Sqlite(Arc::new(scada_core::Historian::open(
+                &cfg.path,
+            )?))),
             HistorianBackend::Postgres => {
                 if cfg.url.is_empty() {
                     anyhow::bail!("historian.backend = postgres 时必须配置 historian.url");
@@ -30,14 +34,22 @@ impl HistorianStore {
 
     pub async fn append_samples(&self, values: &[TagValue]) -> anyhow::Result<usize> {
         match self {
-            Self::Sqlite(h) => h.append_samples(values),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                let values = values.to_vec();
+                blocking(move || h.append_samples(&values)).await
+            }
             Self::Postgres(h) => h.append_samples(values).await,
         }
     }
 
     pub async fn append_alarm_event(&self, event: &AlarmEvent) -> anyhow::Result<()> {
         match self {
-            Self::Sqlite(h) => h.append_alarm_event(event),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                let event = event.clone();
+                blocking(move || h.append_alarm_event(&event)).await
+            }
             Self::Postgres(h) => h.append_alarm_event(event).await,
         }
     }
@@ -50,55 +62,76 @@ impl HistorianStore {
         limit: usize,
     ) -> anyhow::Result<Vec<Sample>> {
         match self {
-            Self::Sqlite(h) => h.query_history(tag_id, from, to, limit),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                let tag_id = tag_id.to_string();
+                blocking(move || h.query_history(&tag_id, from, to, limit)).await
+            }
             Self::Postgres(h) => h.query_history(tag_id, from, to, limit).await,
         }
     }
 
     pub async fn query_alarm_events(&self, limit: usize) -> anyhow::Result<Vec<AlarmEventRow>> {
         match self {
-            Self::Sqlite(h) => h.query_alarm_events(limit),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                blocking(move || h.query_alarm_events(limit)).await
+            }
             Self::Postgres(h) => h.query_alarm_events(limit).await,
         }
     }
 
     pub async fn count_samples(&self) -> anyhow::Result<i64> {
         match self {
-            Self::Sqlite(h) => h.count_samples(),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                blocking(move || h.count_samples()).await
+            }
             Self::Postgres(h) => h.count_samples().await,
         }
     }
 
     pub async fn purge_before(&self, ts: i64) -> anyhow::Result<usize> {
         match self {
-            Self::Sqlite(h) => h.purge_before(ts),
+            Self::Sqlite(h) => {
+                let h = h.clone();
+                blocking(move || h.purge_before(ts)).await
+            }
             Self::Postgres(h) => h.purge_before(ts).await,
         }
     }
 }
 
-/// PostgreSQL 历史库。建表时会尽力创建 TimescaleDB hypertable；
-/// 没有 TimescaleDB 扩展时自动退化为普通 PostgreSQL 表（功能不变）。
+/// SQLite 是同步库，必须离开 Tokio worker 线程执行，避免 WAL checkpoint / 大批量 DELETE
+/// 阻塞采集和 WebSocket 调度。
+async fn blocking<T, F>(f: F) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> anyhow::Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| anyhow::anyhow!("SQLite blocking task 失败: {}", e))?
+}
+
+/// PostgreSQL 历史库使用连接池 + `UNNEST` 批量 upsert，
+/// 避免单连接 Mutex 串行化以及 N 个点位 N 次网络往返。
 pub struct PgHistorian {
-    url: String,
-    client: tokio::sync::Mutex<tokio_postgres::Client>,
+    pool: Pool,
 }
 
 impl PgHistorian {
-    async fn establish(url: &str) -> anyhow::Result<tokio_postgres::Client> {
-        let (client, connection) = tokio_postgres::connect(url, NoTls)
-            .await
-            .map_err(|e| anyhow::anyhow!("连接 PostgreSQL 失败: {}", e))?;
-        tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                tracing::warn!(error = %e, "PostgreSQL 连接异常");
-            }
-        });
-        Ok(client)
-    }
-
     pub async fn connect(url: &str) -> anyhow::Result<Self> {
-        let client = Self::establish(url).await?;
+        let mut cfg = PgPoolConfig::new();
+        cfg.url = Some(url.to_string());
+        let pool = cfg
+            .create_pool(Some(Runtime::Tokio1), NoTls)
+            .map_err(|e| anyhow::anyhow!("创建 PostgreSQL 连接池失败: {}", e))?;
+
+        let client = pool
+            .get()
+            .await
+            .map_err(|e| anyhow::anyhow!("获取 PostgreSQL 连接失败: {}", e))?;
 
         client
             .batch_execute(
@@ -144,44 +177,37 @@ impl PgHistorian {
         } else {
             tracing::info!("PostgreSQL 历史库已连接（未启用 TimescaleDB，使用普通表）");
         }
-        Ok(Self {
-            url: url.to_string(),
-            client: tokio::sync::Mutex::new(client),
-        })
-    }
-
-    async fn lock_client(&self) -> anyhow::Result<tokio::sync::MutexGuard<'_, tokio_postgres::Client>> {
-        let mut guard = self.client.lock().await;
-        if guard.is_closed() {
-            tracing::warn!("PostgreSQL 连接已关闭，尝试重连");
-            *guard = Self::establish(&self.url).await?;
-        }
-        Ok(guard)
+        Ok(Self { pool })
     }
 
     pub async fn append_samples(&self, values: &[TagValue]) -> anyhow::Result<usize> {
-        let mut client = self.lock_client().await?;
-        let tx = client.transaction().await?;
-        let mut n = 0;
-        for v in values {
-            if v.quality != Quality::Good || !v.value.is_finite() {
-                continue;
-            }
-            let quality = v.quality.as_str();
-            tx.execute(
-                "INSERT INTO samples(tag_id, ts, value, quality) VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (tag_id, ts) DO UPDATE SET value = EXCLUDED.value, quality = EXCLUDED.quality",
-                &[&v.id, &v.ts, &v.value, &quality],
+        let client = self.pool.get().await?;
+        let valid: Vec<&TagValue> = values
+            .iter()
+            .filter(|v| v.quality == Quality::Good && v.value.is_finite())
+            .collect();
+        if valid.is_empty() {
+            return Ok(0);
+        }
+        let tag_ids: Vec<&str> = valid.iter().map(|v| v.id.as_str()).collect();
+        let timestamps: Vec<i64> = valid.iter().map(|v| v.ts).collect();
+        let vals: Vec<f64> = valid.iter().map(|v| v.value).collect();
+        let qualities: Vec<&str> = valid.iter().map(|v| v.quality.as_str()).collect();
+
+        client
+            .execute(
+                "INSERT INTO samples(tag_id, ts, value, quality)
+                 SELECT * FROM UNNEST($1::text[], $2::bigint[], $3::double precision[], $4::text[])
+                 ON CONFLICT (tag_id, ts) DO UPDATE
+                 SET value = EXCLUDED.value, quality = EXCLUDED.quality",
+                &[&tag_ids, &timestamps, &vals, &qualities],
             )
             .await?;
-            n += 1;
-        }
-        tx.commit().await?;
-        Ok(n)
+        Ok(valid.len())
     }
 
     pub async fn append_alarm_event(&self, event: &AlarmEvent) -> anyhow::Result<()> {
-        let client = self.lock_client().await?;
+        let client = self.pool.get().await?;
         client
             .execute(
                 "INSERT INTO alarm_events(alarm_id, tag_id, level, message, value, state, ts)
@@ -207,12 +233,14 @@ impl PgHistorian {
         to: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<Sample>> {
-        let client = self.lock_client().await?;
+        let client = self.pool.get().await?;
         let rows = client
             .query(
-                "SELECT ts, value, quality FROM samples
-                 WHERE tag_id = $1 AND ts BETWEEN $2 AND $3
-                 ORDER BY ts ASC LIMIT $4",
+                "SELECT ts, value, quality FROM (
+                     SELECT ts, value, quality FROM samples
+                     WHERE tag_id = $1 AND ts BETWEEN $2 AND $3
+                     ORDER BY ts DESC LIMIT $4
+                 ) latest ORDER BY ts ASC",
                 &[&tag_id, &from, &to, &(limit as i64)],
             )
             .await?;
@@ -227,7 +255,7 @@ impl PgHistorian {
     }
 
     pub async fn query_alarm_events(&self, limit: usize) -> anyhow::Result<Vec<AlarmEventRow>> {
-        let client = self.lock_client().await?;
+        let client = self.pool.get().await?;
         let rows = client
             .query(
                 "SELECT id, alarm_id, tag_id, level, message, value, state, ts
@@ -251,7 +279,7 @@ impl PgHistorian {
     }
 
     pub async fn count_samples(&self) -> anyhow::Result<i64> {
-        let client = self.lock_client().await?;
+        let client = self.pool.get().await?;
         let row = client
             .query_one("SELECT COUNT(*) AS n FROM samples", &[])
             .await?;
@@ -259,13 +287,14 @@ impl PgHistorian {
     }
 
     pub async fn purge_before(&self, ts: i64) -> anyhow::Result<usize> {
-        let client = self.lock_client().await?;
+        let client = self.pool.get().await?;
         let n = client
             .execute("DELETE FROM samples WHERE ts < $1", &[&ts])
             .await?;
         Ok(n as usize)
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +314,18 @@ mod tests {
         }
     }
 
+    async fn count_for_tag(h: &PgHistorian, tag_id: &str) -> i64 {
+        let client = h.pool.get().await.unwrap();
+        client
+            .query_one(
+                "SELECT COUNT(*) AS n FROM samples WHERE tag_id = $1",
+                &[&tag_id],
+            )
+            .await
+            .unwrap()
+            .get("n")
+    }
+
     /// 集成测试：需要本地 PostgreSQL。
     /// 运行：TEST_DATABASE_URL=postgres://hedeyou@127.0.0.1:5432/scada_test \
     ///       cargo test -p scada-server pg_historian_roundtrip -- --nocapture
@@ -299,7 +340,7 @@ mod tests {
         };
         let h = PgHistorian::connect(&url).await.unwrap();
         {
-            let client = h.client.lock().await;
+            let client = h.pool.get().await.unwrap();
             client
                 .batch_execute(
                     "DELETE FROM samples WHERE tag_id = 'pg_test_tag';
@@ -318,7 +359,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 3);
-        assert_eq!(h.count_samples().await.unwrap(), 3);
+        assert_eq!(count_for_tag(&h, "pg_test_tag").await, 3);
 
         let history = h.query_history("pg_test_tag", 0, 9999, 100).await.unwrap();
         assert_eq!(history.len(), 3);
@@ -338,10 +379,18 @@ mod tests {
         let events = h.query_alarm_events(10).await.unwrap();
         assert!(events.iter().any(|e| e.alarm_id == "pg_test_alarm"));
 
-        assert_eq!(h.purge_before(1500).await.unwrap(), 1);
-        assert_eq!(h.count_samples().await.unwrap(), 2);
+        let client = h.pool.get().await.unwrap();
+        let purged = client
+            .execute(
+                "DELETE FROM samples WHERE tag_id = 'pg_test_tag' AND ts < $1",
+                &[&1500i64],
+            )
+            .await
+            .unwrap();
+        assert_eq!(purged, 1);
+        assert_eq!(count_for_tag(&h, "pg_test_tag").await, 2);
 
-        let client = h.client.lock().await;
+        let client = h.pool.get().await.unwrap();
         client
             .batch_execute(
                 "DELETE FROM samples WHERE tag_id = 'pg_test_tag';

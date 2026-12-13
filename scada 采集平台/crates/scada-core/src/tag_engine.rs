@@ -60,7 +60,12 @@ impl TagEngine {
     }
 
     pub fn update(&self, id: &str, value: f64, quality: Quality, ts: i64) {
-        if let Some(v) = self.values.write().unwrap().get_mut(id) {
+        if let Some(v) = self
+            .values
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             v.value = value;
             v.quality = quality;
             v.ts = ts;
@@ -70,7 +75,12 @@ impl TagEngine {
     /// 通信中断时把某台设备的点位置为 Bad。
     pub fn set_device_quality(&self, device_id: &str, quality: Quality) {
         let now = now_ms();
-        for v in self.values.write().unwrap().values_mut() {
+        for v in self
+            .values
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values_mut()
+        {
             if v.device_id == device_id {
                 v.quality = quality;
                 v.ts = now;
@@ -81,18 +91,30 @@ impl TagEngine {
     /// 所有点位置为 Bad（兼容旧调用）。
     pub fn set_all_quality(&self, quality: Quality) {
         let now = now_ms();
-        for v in self.values.write().unwrap().values_mut() {
+        for v in self
+            .values
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values_mut()
+        {
             v.quality = quality;
             v.ts = now;
         }
     }
 
     pub fn get(&self, id: &str) -> Option<TagValue> {
-        self.values.read().unwrap().get(id).cloned()
+        self.values
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .cloned()
     }
 
     pub fn snapshot(&self) -> Vec<TagValue> {
-        let values = self.values.read().unwrap();
+        let values = self
+            .values
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.defs
             .iter()
             .filter_map(|d| values.get(&d.id).cloned())
@@ -100,7 +122,10 @@ impl TagEngine {
     }
 
     pub fn value_map(&self) -> HashMap<String, TagValue> {
-        self.values.read().unwrap().clone()
+        self.values
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn count(&self) -> usize {

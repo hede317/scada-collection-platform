@@ -31,7 +31,7 @@
 
 ## 二、验证记录
 
-1. `cargo test --workspace`：MVP 阶段 16 个测试全部通过（P1 当前为 33 个，见 `issues/2026-12-13-rust-scada-p1.md`）
+1. `cargo test --workspace`：MVP 阶段 16 个测试全部通过（P1 当前为 39 个，见 `issues/2026-12-13-rust-scada-p1.md`）
    - scada-core：14 个（Tag 解码 4、Tag 引擎 2、报警 5、Historian 3）
    - scada-server：2 个（寄存器窗口）
 2. 演示模式启动：`cargo run -p scada-server -- --demo --port 8088`

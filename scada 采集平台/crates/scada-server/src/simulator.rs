@@ -57,7 +57,7 @@ async fn handle_client(mut stream: TcpStream, regs: Arc<RwLock<Vec<u16>>>) -> an
                     if qty == 0 || qty > 125 {
                         exception(fc, 3)
                     } else {
-                        let regs = regs.read().unwrap();
+                        let regs = regs.read().unwrap_or_else(|poisoned| poisoned.into_inner());
                         if start + qty > regs.len() {
                             exception(fc, 2)
                         } else {
@@ -96,13 +96,16 @@ async fn data_generator(regs: Arc<RwLock<Vec<u16>>>, tags: Vec<TagDef>) {
     loop {
         ticker.tick().await;
         let t = start.elapsed().as_secs_f64();
-        let mut r = regs.write().unwrap();
+        let mut r = regs
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for tag in &tags {
             let Some(sim) = &tag.sim else {
                 continue;
             };
             let mut value = sim.base
-                + sim.amplitude * (std::f64::consts::TAU * (t / sim.period_s.max(1.0)) + sim.phase).sin()
+                + sim.amplitude
+                    * (std::f64::consts::TAU * (t / sim.period_s.max(1.0)) + sim.phase).sin()
                 + sim.noise * (t * 2.7 + sim.phase).sin();
             if let Some(min) = sim.min {
                 value = value.max(min);

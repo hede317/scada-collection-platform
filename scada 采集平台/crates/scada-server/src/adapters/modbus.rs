@@ -62,14 +62,22 @@ impl ModbusTcpClient {
         tokio::time::timeout(Duration::from_secs(3), self.stream.read_exact(&mut pdu)).await??;
 
         if pdu[0] & 0x80 != 0 {
-            anyhow::bail!("Modbus 异常响应，异常码 {}", pdu.get(1).copied().unwrap_or(0));
+            anyhow::bail!(
+                "Modbus 异常响应，异常码 {}",
+                pdu.get(1).copied().unwrap_or(0)
+            );
         }
         if pdu[0] != fc {
             anyhow::bail!("功能码不匹配: 期望 {}，收到 {}", fc, pdu[0]);
         }
         let byte_count = *pdu.get(1).ok_or_else(|| anyhow::anyhow!("响应 PDU 过短"))? as usize;
-        if pdu.len() < 2 + byte_count {
-            anyhow::bail!("寄存器数据不完整");
+        if !validate_register_payload(quantity, byte_count, pdu.len()) {
+            anyhow::bail!(
+                "Modbus 响应字节数异常: 期望 {} 字节，实际 byte_count={}，PDU 长度={}",
+                quantity as usize * 2,
+                byte_count,
+                pdu.len()
+            );
         }
         let mut regs = Vec::with_capacity(byte_count / 2);
         for chunk in pdu[2..2 + byte_count].chunks_exact(2) {
@@ -77,6 +85,11 @@ impl ModbusTcpClient {
         }
         Ok(regs)
     }
+}
+
+/// 校验 Modbus 读寄存器响应：byte_count 必须严格等于 quantity*2，且 PDU 不能有尾随脏字节。
+fn validate_register_payload(quantity: u16, byte_count: usize, pdu_len: usize) -> bool {
+    byte_count == quantity as usize * 2 && pdu_len == 2 + byte_count
 }
 
 const MAX_MODBUS_REGS: u16 = 125;
@@ -146,26 +159,44 @@ impl ProtocolAdapter for ModbusAdapter {
     async fn read(&mut self, tags: &[TagDef]) -> anyhow::Result<Vec<(String, f64)>> {
         let unit_id = self.unit_id;
         let mut out = Vec::new();
+        let mut last_error: Option<anyhow::Error> = None;
 
         // 按寄存器区（holding/input）分组读取，超长或稀疏寄存器自动分窗口。
         for kind in [RegisterKind::Holding, RegisterKind::Input] {
             let group: Vec<&TagDef> = tags.iter().filter(|t| t.kind == kind).collect();
             for (start, end, window_tags) in split_register_spans(&group) {
                 let quantity = end - start;
-                let client = self.ensure_client().await?;
-                let regs = match client.read_registers(unit_id, kind, start, quantity).await {
-                    Ok(regs) => regs,
-                    Err(e) => {
-                        // 清掉失效连接，保证下一轮重连而不是复用半开/错帧 socket。
-                        self.client = None;
-                        return Err(e);
-                    }
+                let result = match self.ensure_client().await {
+                    Ok(client) => client.read_registers(unit_id, kind, start, quantity).await,
+                    Err(e) => Err(e),
                 };
-                for tag in &window_tags {
-                    if let Some(v) = tag.decode(&regs, start) {
-                        out.push((tag.id.clone(), v));
+                match result {
+                    Ok(regs) => {
+                        for tag in &window_tags {
+                            if let Some(v) = tag.decode(&regs, start) {
+                                out.push((tag.id.clone(), v));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        // 单个窗口的 Modbus 异常（如 Illegal Data Address）不应该
+                        // 丢弃其他窗口已经读到的数据；缺失点由 collector 置 Bad。
+                        tracing::warn!(
+                            start,
+                            quantity,
+                            kind = ?kind,
+                            error = %e,
+                            "Modbus 寄存器窗口读取失败，跳过该窗口"
+                        );
+                        self.client = None;
+                        last_error = Some(e);
                     }
                 }
+            }
+        }
+        if out.is_empty() {
+            if let Some(e) = last_error {
+                return Err(e);
             }
         }
         Ok(out)
@@ -189,7 +220,11 @@ mod tests {
 
     #[test]
     fn span_covers_all_defs() {
-        let defs = vec![def(2, DataType::U16), def(5, DataType::U32), def(8, DataType::U16)];
+        let defs = [
+            def(2, DataType::U16),
+            def(5, DataType::U32),
+            def(8, DataType::U16),
+        ];
         let refs: Vec<&TagDef> = defs.iter().collect();
         let spans = split_register_spans(&refs);
         assert_eq!(spans.len(), 1);
@@ -198,7 +233,11 @@ mod tests {
 
     #[test]
     fn span_splits_when_exceeding_125() {
-        let defs = vec![def(0, DataType::U16), def(10, DataType::U16), def(200, DataType::U32)];
+        let defs = [
+            def(0, DataType::U16),
+            def(10, DataType::U16),
+            def(200, DataType::U32),
+        ];
         let refs: Vec<&TagDef> = defs.iter().collect();
         let spans = split_register_spans(&refs);
         assert_eq!(spans.len(), 2);
@@ -208,6 +247,14 @@ mod tests {
 
     #[test]
     fn span_of_empty_is_safe() {
-        assert!(split_register_spans(&[]).is_empty());
+        assert_eq!(split_register_spans(&[]).len(), 0);
+    }
+
+    #[test]
+    fn validate_register_payload_rejects_truncated_or_trailing_bytes() {
+        assert!(validate_register_payload(2, 4, 6));
+        assert!(!validate_register_payload(2, 2, 4)); // 少一个寄存器
+        assert!(!validate_register_payload(2, 4, 7)); // 尾随脏字节
+        assert!(!validate_register_payload(2, 6, 8)); // 多返回寄存器
     }
 }

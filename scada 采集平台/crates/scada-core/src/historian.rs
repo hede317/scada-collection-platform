@@ -86,7 +86,10 @@ impl Historian {
 
     /// 批量写入良好质量的点位样本，返回写入条数。
     pub fn append_samples(&self, values: &[TagValue]) -> anyhow::Result<usize> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let tx = conn.transaction()?;
         let mut n = 0;
         {
@@ -105,7 +108,10 @@ impl Historian {
     }
 
     pub fn append_alarm_event(&self, event: &AlarmEvent) -> anyhow::Result<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         conn.execute(
             "INSERT INTO alarm_events(alarm_id, tag_id, level, message, value, state, ts)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -129,11 +135,16 @@ impl Historian {
         to: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<Sample>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut stmt = conn.prepare(
-            "SELECT ts, value, quality FROM samples
-             WHERE tag_id = ?1 AND ts BETWEEN ?2 AND ?3
-             ORDER BY ts ASC LIMIT ?4",
+            "SELECT ts, value, quality FROM (
+                 SELECT ts, value, quality FROM samples
+                 WHERE tag_id = ?1 AND ts BETWEEN ?2 AND ?3
+                 ORDER BY ts DESC LIMIT ?4
+             ) ORDER BY ts ASC",
         )?;
         let rows = stmt.query_map(params![tag_id, from, to, limit as i64], |row| {
             Ok(Sample {
@@ -150,7 +161,10 @@ impl Historian {
     }
 
     pub fn query_alarm_events(&self, limit: usize) -> anyhow::Result<Vec<AlarmEventRow>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut stmt = conn.prepare(
             "SELECT id, alarm_id, tag_id, level, message, value, state, ts
              FROM alarm_events ORDER BY id DESC LIMIT ?1",
@@ -175,14 +189,20 @@ impl Historian {
     }
 
     pub fn count_samples(&self) -> anyhow::Result<i64> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0))?;
         Ok(n)
     }
 
     /// 清理超过保留期的数据。
     pub fn purge_before(&self, ts: i64) -> anyhow::Result<usize> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let n = conn.execute("DELETE FROM samples WHERE ts < ?1", params![ts])?;
         Ok(n)
     }
@@ -223,6 +243,20 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[1].value, 2.5);
         assert_eq!(h.count_samples().unwrap(), 3);
+    }
+
+    #[test]
+    fn query_history_returns_latest_limit() {
+        let h = Historian::open_in_memory().unwrap();
+        let values: Vec<TagValue> = (1..=5)
+            .map(|i| tv("a", i * 1000, i as f64, Quality::Good))
+            .collect();
+        h.append_samples(&values).unwrap();
+        let s = h.query_history("a", 0, 9999, 2).unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].ts, 4000);
+        assert_eq!(s[1].ts, 5000);
+        assert_eq!(s[1].value, 5.0);
     }
 
     #[test]

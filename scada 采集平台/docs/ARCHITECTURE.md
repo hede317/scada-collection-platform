@@ -117,7 +117,7 @@ Normal ──条件持续 delay_ms──▶ ActiveUnacked ──操作员确认�
 - JetLinks MQTT 事件循环 + 发布 task
 - `TagEngine` 内部 `std::sync::RwLock`（读写都很短，无跨 await 持锁）
 - `AlarmEngine` 由 `std::sync::Mutex` 保护（evaluate/ack 都是同步快速操作）
-- `HistorianStore`：SQLite 内部 `Mutex<Connection>`；PostgreSQL 使用 `tokio::sync::Mutex<Client>`
+- `HistorianStore`：SQLite 内部 `Mutex<Connection>` + `spawn_blocking`；PostgreSQL 使用 `deadpool-postgres` 连接池（默认 8 连接）
 
 ## 9. 与 ForgeSCADA/ZeroUI 的映射
 
@@ -135,7 +135,7 @@ Normal ──条件持续 delay_ms──▶ ActiveUnacked ──操作员确认�
 
 1. OPC UA / S7 需要现场真实设备联调；演示模式只模拟 Modbus TCP。
 2. OPC UA 使用匿名 + SecurityPolicy::None；用户名/证书认证待扩展。
-3. S7 每轮询新建 TCP 连接，未做连接复用。
+3. S7 使用常连接复用，并按 DB 块合并读取；OPC UA 的证书目录/PKI 仍使用 MVP 默认配置。
 4. PostgreSQL 使用 NoTls，公网部署必须加 TLS/VPN。
 5. 无用户认证/权限，上公网前必须加反向代理认证。
 6. 前端为 4 套固定场景模板，尚未支持拖拽组态。

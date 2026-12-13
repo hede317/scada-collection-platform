@@ -311,7 +311,8 @@ pub struct AlarmSnapshot {
     pub level: AlarmLevel,
     pub condition: AlarmCondition,
     pub threshold: f64,
-    pub value: f64,
+    /// 未收到有效值时为 None，避免 NaN 被序列化成 null 后与数字类型混淆。
+    pub value: Option<f64>,
     pub state: AlarmState,
     pub active: bool,
     pub acked: bool,
